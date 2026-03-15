@@ -14,6 +14,7 @@ export class SceneManager {
     };
     this._scenes.push(scene);
     if (!this._activeId) this._activeId = scene.id;
+    this._bus.emit('scene:created', { scene });
     return scene;
   }
 

@@ -53,6 +53,7 @@ export class Transport {
       const scene = this._scenes.getActiveScene();
       if (scene) bpmInput.value = scene.bpm;
     });
+    this._bus.on('scene:created', () => this._updateSceneTabs());
   }
 
   _updateSceneTabs() {
