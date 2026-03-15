@@ -11,11 +11,17 @@ import { CommandPalette } from './ui/command-palette.js';
 import { ContextActions } from './ui/context-actions.js';
 import { WSClient } from './net/ws-client.js';
 
-// --- Init ---
-const sceneManager = new SceneManager(bus);
-const registry = new ModuleRegistry(bus);
-const synthCore = new SynthCore();
-const loopEngine = new LoopEngine(bus, synthCore, registry);
+// --- Init (HMR-safe: persist core state on window) ---
+if (!window.__seq) {
+  window.__seq = {
+    sceneManager: new SceneManager(bus),
+    registry: new ModuleRegistry(bus),
+    synthCore: new SynthCore(),
+  };
+  window.__seq.loopEngine = new LoopEngine(bus, window.__seq.synthCore, window.__seq.registry);
+}
+
+const { sceneManager, registry, synthCore, loopEngine } = window.__seq;
 
 const canvas = document.getElementById('radial-canvas');
 const renderer = new RadialRenderer(canvas, bus, loopEngine);
@@ -218,33 +224,47 @@ function saveState() {
 function loadState() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      sceneManager.deserialize(saved);
-      for (const scene of sceneManager.getScenes()) {
-        for (const layer of scene.layers) {
-          const gen = registry.getGenerator(layer.generatorId);
-          if (gen) layer._cachedSteps = gen.generate(layer.params);
-        }
-      }
-      return true;
+    if (!saved) return false;
+    const data = JSON.parse(saved);
+    // Sanity check: reject corrupted/bloated state
+    const totalLayers = data.scenes?.reduce((n, s) => n + (s.layers?.length || 0), 0) || 0;
+    if (totalLayers > 20) {
+      console.warn('Rejecting bloated localStorage state, resetting');
+      localStorage.removeItem(STORAGE_KEY);
+      return false;
     }
-  } catch (_) {}
-  return false;
+    sceneManager.deserialize(saved);
+    for (const scene of sceneManager.getScenes()) {
+      for (const layer of scene.layers) {
+        const gen = registry.getGenerator(layer.generatorId);
+        if (gen) layer._cachedSteps = gen.generate(layer.params);
+      }
+    }
+    return true;
+  } catch (_) {
+    localStorage.removeItem(STORAGE_KEY);
+    return false;
+  }
 }
-
-bus.on('layer:added', saveState);
-bus.on('layer:removed', saveState);
-bus.on('layer:updated', saveState);
-bus.on('scene:switch', saveState);
-window.addEventListener('beforeunload', saveState);
 
 // --- Boot ---
-if (!loadState()) {
-  createDefaultScene();
+if (sceneManager.getScenes().length === 0) {
+  if (!loadState()) {
+    createDefaultScene();
+  }
 }
-renderer.setScene(sceneManager.getActiveScene());
+
+// Wire persistence (only once)
+if (!window.__seqPersistenceWired) {
+  window.__seqPersistenceWired = true;
+  bus.on('layer:added', saveState);
+  bus.on('layer:removed', saveState);
+  bus.on('layer:updated', saveState);
+  bus.on('scene:switch', saveState);
+}
+
+const activeScene = sceneManager.getActiveScene();
+renderer.setScene(activeScene);
 renderer.start();
 
 wsClient.connect(`${wsProtocol}//${location.host}/ws`);
-
-console.log('Generative Sequencer initialized. Press Cmd+K to generate patterns.');

@@ -5,19 +5,25 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import Anthropic from '@anthropic-ai/sdk';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const isDev = process.env.NODE_ENV !== 'production';
 
-const anthropic = new Anthropic();
+// Lazy-init Anthropic client — only when ANTHROPIC_API_KEY is set
+let _anthropic: any = null;
+async function getAnthropic() {
+  if (_anthropic) return _anthropic;
+  if (!process.env.ANTHROPIC_API_KEY) return null;
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  _anthropic = new Anthropic();
+  return _anthropic;
+}
 
 async function main() {
   const app = express();
   app.use(express.json());
 
-  // Serve agent-generated modules
   app.use('/modules', express.static(path.join(__dirname, 'modules')));
 
   if (isDev) {
@@ -74,8 +80,13 @@ async function main() {
     });
   });
 
+  const hasApiKey = !!process.env.ANTHROPIC_API_KEY;
   server.listen(PORT, () => {
     console.log(`Generative Sequencer running at http://localhost:${PORT}`);
+    if (!hasApiKey) {
+      console.log('  No ANTHROPIC_API_KEY set — Cmd+K uses local pattern presets');
+      console.log('  Set ANTHROPIC_API_KEY=sk-... to enable AI generation');
+    }
   });
 }
 
@@ -85,6 +96,16 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
   const { requestId, prompt, context } = msg;
 
   try {
+    const client = await getAnthropic();
+
+    if (!client) {
+      // No API key — use local fallback
+      ws.send(JSON.stringify({ type: 'stream', requestId, token: 'Using local presets...' }));
+      const result = generateLocalPattern(prompt);
+      ws.send(JSON.stringify({ type: 'complete', requestId, result }));
+      return;
+    }
+
     const isSimple = isSimpleRequest(prompt);
 
     if (isSimple) {
@@ -99,6 +120,86 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
   } catch (err: any) {
     ws.send(JSON.stringify({ type: 'error', requestId, error: err.message }));
   }
+}
+
+// --- Local fallback (no API key) ---
+
+function generateLocalPattern(prompt: string) {
+  const lower = prompt.toLowerCase();
+
+  // Parse numbers from prompt
+  const nums = prompt.match(/\d+/g)?.map(Number) || [];
+  const steps = nums.find(n => n >= 4 && n <= 64) || 16;
+  const pulses = nums.find(n => n >= 1 && n <= steps && n !== steps) || Math.ceil(steps * 0.3);
+
+  // Detect instrument/character for voice preset
+  let oscType = 'triangle';
+  let note = 60;
+  let filterFreq = 800;
+  let adsr = { a: 5, d: 120, s: 0.3, r: 200 };
+
+  if (/kick|bass|low|sub/i.test(lower)) {
+    oscType = 'sine'; note = 36; filterFreq = 200;
+    adsr = { a: 2, d: 200, s: 0.1, r: 100 };
+  } else if (/hat|hi-?hat|cymbal|tick/i.test(lower)) {
+    oscType = 'square'; note = 84; filterFreq = 6000;
+    adsr = { a: 1, d: 30, s: 0, r: 30 };
+  } else if (/snare|clap|rim/i.test(lower)) {
+    oscType = 'sawtooth'; note = 72; filterFreq = 3000;
+    adsr = { a: 1, d: 80, s: 0, r: 60 };
+  } else if (/bell|chime|metallic/i.test(lower)) {
+    oscType = 'sine'; note = 72; filterFreq = 4000;
+    adsr = { a: 2, d: 800, s: 0.2, r: 500 };
+  } else if (/pad|ambient|drone/i.test(lower)) {
+    oscType = 'sawtooth'; note = 48; filterFreq = 600;
+    adsr = { a: 200, d: 500, s: 0.6, r: 1000 };
+  }
+
+  // Choose generator
+  let generatorId = 'euclidean';
+  if (/random|prob|chance|scatter/i.test(lower)) {
+    generatorId = 'probabilistic';
+  } else if (/pattern|sequence|manual/i.test(lower)) {
+    generatorId = 'step-sequencer';
+  }
+
+  const baseResult: any = {
+    generatorId,
+    voicePreset: {
+      oscType,
+      adsr,
+      filter: { type: 'lowpass' as const, freq: filterFreq, q: 2.0 },
+      effect: { type: 'delay' as const, time: 150, feedback: 0.2, mix: 0.15 },
+    },
+  };
+
+  if (generatorId === 'euclidean') {
+    baseResult.params = {
+      steps: { value: steps, min: 1, max: 256, step: 1, mutatable: false },
+      pulses: { value: pulses, min: 0, max: 64, step: 1, mutatable: true, drift: 0.1 },
+      rotation: { value: 0, min: 0, max: 255, step: 1, mutatable: true, drift: 0.3 },
+      note: { value: note, min: 0, max: 127, step: 1, mutatable: true, drift: 0.05 },
+      velocity: { value: 100, min: 1, max: 127, step: 1, mutatable: true, drift: 0.05 },
+    };
+  } else if (generatorId === 'probabilistic') {
+    baseResult.params = {
+      steps: { value: steps, min: 1, max: 256, step: 1, mutatable: false },
+      density: { value: 0.5, min: 0, max: 1, step: 0.01, mutatable: true, drift: 0.15 },
+      note: { value: note, min: 0, max: 127, step: 1, mutatable: true, drift: 0.05 },
+      velocity: { value: 100, min: 1, max: 127, step: 1, mutatable: true, drift: 0.05 },
+      seed: { value: Math.floor(Math.random() * 9999) + 1, min: 1, max: 9999, step: 1, mutatable: true, drift: 0.5 },
+    };
+  } else {
+    const positions = Array.from({ length: pulses }, (_, i) => Math.floor(i * steps / pulses));
+    baseResult.params = {
+      steps: { value: steps, min: 1, max: 256, step: 1, mutatable: false },
+      pattern: { value: positions.join(','), min: 0, max: 0, step: 1, mutatable: false },
+      note: { value: note, min: 0, max: 127, step: 1, mutatable: true, drift: 0.05 },
+      velocity: { value: 100, min: 1, max: 127, step: 1, mutatable: true, drift: 0.05 },
+    };
+  }
+
+  return baseResult;
 }
 
 function isSimpleRequest(prompt: string): boolean {
@@ -129,7 +230,10 @@ Voice presets:
 Return ONLY valid JSON, no markdown fences.`;
 
 async function generatePatternConfig(prompt: string, generatorId?: string): Promise<any> {
-  const response = await anthropic.messages.create({
+  const client = await getAnthropic();
+  if (!client) return generateLocalPattern(prompt);
+
+  const response = await client.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 1024,
     system: PATTERN_SYSTEM_PROMPT,
@@ -153,7 +257,12 @@ Use Web Audio API only. No external imports. The module must be self-contained.
 Return ONLY the JavaScript code, no markdown fences.`;
 
 async function generateModuleCode(prompt: string, context?: any): Promise<any> {
-  const response = await anthropic.messages.create({
+  const client = await getAnthropic();
+  if (!client) {
+    return { error: 'No ANTHROPIC_API_KEY set. Code generation requires an API key.' };
+  }
+
+  const response = await client.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 4096,
     system: MODULE_SYSTEM_PROMPT,
@@ -174,11 +283,7 @@ async function generateModuleCode(prompt: string, context?: any): Promise<any> {
   fs.mkdirSync(path.join(__dirname, dir), { recursive: true });
   fs.writeFileSync(filePath, code, 'utf-8');
 
-  return {
-    moduleId,
-    path: `/${dir}/${filename}`,
-    type,
-  };
+  return { moduleId, path: `/${dir}/${filename}`, type };
 }
 
 main().catch(console.error);
