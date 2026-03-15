@@ -17,6 +17,17 @@ export class LayerSidebar {
       }
     });
 
+    // Flash param values on mutation
+    bus.on('layer:mutated', ({ layerId }) => {
+      const layerEl = this._container.querySelector(`[data-layer-id="${layerId}"]`);
+      if (!layerEl) return;
+      const values = layerEl.querySelectorAll('.param-value');
+      for (const v of values) {
+        v.classList.add('mutated');
+        setTimeout(() => v.classList.remove('mutated'), 300);
+      }
+    });
+
     bus.on('layer:added', () => this._render());
     bus.on('layer:removed', () => this._render());
     bus.on('layer:updated', ({ layer }) => {
@@ -54,7 +65,7 @@ export class LayerSidebar {
           <div class="color-swatch" style="background:${layer.color}"></div>
           <span class="layer-name">${layer.generatorId}</span>
           <span class="layer-mute ${layer.muted ? 'active' : ''}" data-action="mute" data-layer-id="${layer.id}">M</span>
-          <span class="layer-expand">${expanded ? '▾' : '▸'}</span>
+          <span class="layer-expand">▸</span>
         </div>
 
         ${expanded ? this._renderLayerDetail(layer, gen) : `

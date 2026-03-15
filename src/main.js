@@ -146,6 +146,10 @@ bus.on('scene:switch', ({ next }) => {
   loopEngine.stop();
   synthCore.releaseAllVoices();
 
+  // Brief canvas fade on scene switch
+  canvas.classList.add('scene-transition');
+  setTimeout(() => canvas.classList.remove('scene-transition'), 300);
+
   if (audioInited) {
     for (const layer of next.layers) {
       const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
