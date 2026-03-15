@@ -1,0 +1,250 @@
+import { bus } from './core/event-bus.js';
+import { SceneManager } from './core/scene-manager.js';
+import { LoopEngine } from './core/loop-engine.js';
+import { ModuleRegistry } from './core/module-registry.js';
+import { SynthCore } from './audio/synth-core.js';
+import { createCompactVoice } from './audio/voice-compact.js';
+import { RadialRenderer } from './ui/radial-renderer.js';
+import { Transport } from './ui/transport.js';
+import { LayerSidebar } from './ui/layer-sidebar.js';
+import { CommandPalette } from './ui/command-palette.js';
+import { ContextActions } from './ui/context-actions.js';
+import { WSClient } from './net/ws-client.js';
+
+// --- Init ---
+const sceneManager = new SceneManager(bus);
+const registry = new ModuleRegistry(bus);
+const synthCore = new SynthCore();
+const loopEngine = new LoopEngine(bus, synthCore, registry);
+
+const canvas = document.getElementById('radial-canvas');
+const renderer = new RadialRenderer(canvas, bus, loopEngine);
+
+const transport = new Transport(
+  document.getElementById('transport'), bus, loopEngine, sceneManager
+);
+const sidebar = new LayerSidebar(
+  document.getElementById('layer-sidebar'), bus, sceneManager
+);
+
+// WebSocket
+const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const wsClient = new WSClient(bus);
+const palette = new CommandPalette(
+  document.getElementById('command-palette'), bus, wsClient
+);
+const contextActions = new ContextActions(bus, sceneManager, registry, renderer);
+
+// --- Default Scene ---
+const DEFAULT_COLORS = ['#4af626', '#26c8f6', '#f6a626', '#f626c8'];
+
+function createDefaultScene() {
+  sceneManager.createScene('Scene 1', 120);
+  addLayerToScene('euclidean', { steps: 16, pulses: 5, rotation: 0, note: 60, velocity: 100 }, 0);
+  addLayerToScene('euclidean', { steps: 12, pulses: 3, rotation: 0, note: 72, velocity: 80 }, 1);
+  addLayerToScene('probabilistic', { steps: 16, density: 0.4, note: 48, velocity: 110, seed: 42 }, 2);
+}
+
+function addLayerToScene(generatorId, rawParams, colorIndex) {
+  const gen = registry.getGenerator(generatorId);
+  if (!gen) return null;
+
+  // Merge raw param values into generator's param schema
+  const params = {};
+  for (const [key, schema] of Object.entries(gen.params)) {
+    params[key] = { ...schema, value: rawParams[key] ?? schema.value };
+  }
+
+  const layer = sceneManager.addLayer({
+    generatorId,
+    params,
+    color: DEFAULT_COLORS[colorIndex % DEFAULT_COLORS.length],
+    voice: {
+      mode: 'compact',
+      preset: {
+        oscType: colorIndex === 2 ? 'sine' : colorIndex === 1 ? 'square' : 'triangle',
+        adsr: { a: 5, d: 120, s: 0.3, r: 200 },
+        filter: { type: 'lowpass', freq: 1200, q: 2.0 },
+        effect: { type: 'delay', time: 150, feedback: 0.2, mix: 0.15 },
+      },
+    },
+  });
+
+  // Cache generated steps for renderer (loop engine uses registry directly)
+  if (layer) {
+    layer._cachedSteps = gen.generate(layer.params);
+  }
+  return layer;
+}
+
+// --- Event Wiring ---
+
+let audioInited = false;
+async function ensureAudio() {
+  if (audioInited) return;
+  audioInited = true;
+  await synthCore.init();
+
+  const scene = sceneManager.getActiveScene();
+  if (scene) {
+    for (const layer of scene.layers) {
+      const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+      synthCore.setVoice(layer.id, voice);
+    }
+  }
+}
+
+bus.on('transport:play', async () => {
+  await ensureAudio();
+  const scene = sceneManager.getActiveScene();
+  if (!scene) return;
+  loopEngine.setScene(scene);
+  loopEngine.start();
+  renderer.setScene(scene);
+  renderer.start();
+});
+
+bus.on('transport:stop-request', () => {
+  loopEngine.stop();
+  renderer.stop();
+});
+
+bus.on('layer:added', async ({ layer }) => {
+  if (audioInited) {
+    const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+    synthCore.setVoice(layer.id, voice);
+  }
+  if (loopEngine.playing) {
+    loopEngine.addLayerState(layer.id);
+  }
+  renderer.setScene(sceneManager.getActiveScene());
+});
+
+bus.on('layer:removed', ({ layer }) => {
+  synthCore.removeVoice(layer.id);
+  loopEngine.removeLayerState(layer.id);
+  renderer.setScene(sceneManager.getActiveScene());
+});
+
+bus.on('scene:switch', ({ next }) => {
+  const wasPlaying = loopEngine.playing;
+  loopEngine.stop();
+  synthCore.releaseAllVoices();
+
+  if (audioInited) {
+    for (const layer of next.layers) {
+      const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+      synthCore.setVoice(layer.id, voice);
+    }
+  }
+
+  loopEngine.setScene(next);
+  renderer.setScene(next);
+  if (wasPlaying) {
+    loopEngine.start();
+    renderer.start();
+  }
+});
+
+bus.on('scene:create-request', () => {
+  const count = sceneManager.getScenes().length;
+  sceneManager.createScene(`Scene ${count + 1}`);
+});
+
+bus.on('layer:add-request', () => {
+  const scene = sceneManager.getActiveScene();
+  if (!scene) return;
+  const colorIdx = scene.layers.length;
+  addLayerToScene('euclidean', { steps: 8, pulses: 3, note: 60, velocity: 100 }, colorIdx);
+});
+
+bus.on('agent:result', async ({ result }) => {
+  if (result.error) {
+    console.error('Agent error:', result.error);
+    return;
+  }
+
+  if (result.moduleId && result.path) {
+    try {
+      const mod = await registry.loadModule(result.path, result.type || 'generator');
+      const scene = sceneManager.getActiveScene();
+      if (scene) {
+        addLayerToScene(mod.id, {}, scene.layers.length);
+      }
+    } catch (err) {
+      console.error('Failed to load generated module:', err);
+    }
+  } else if (result.generatorId) {
+    const scene = sceneManager.getActiveScene();
+    if (scene) {
+      const rawParams = {};
+      if (result.params) {
+        for (const [k, v] of Object.entries(result.params)) {
+          rawParams[k] = typeof v === 'object' ? v.value : v;
+        }
+      }
+      const layer = addLayerToScene(
+        result.generatorId,
+        rawParams,
+        scene.layers.length
+      );
+      if (layer && result.voicePreset) {
+        sceneManager.updateLayer(layer.id, {
+          voice: { mode: 'compact', preset: result.voicePreset }
+        });
+      }
+    }
+  }
+});
+
+bus.on('layer:mutated', ({ layerId, params }) => {
+  const scene = sceneManager.getActiveScene();
+  if (!scene) return;
+  const layer = scene.layers.find(l => l.id === layerId);
+  if (!layer) return;
+  const gen = registry.getGenerator(layer.generatorId);
+  if (gen) layer._cachedSteps = gen.generate(params);
+});
+
+// --- Persistence ---
+const STORAGE_KEY = 'radial-seq:scenes';
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, sceneManager.serialize());
+  } catch (_) {}
+}
+
+function loadState() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      sceneManager.deserialize(saved);
+      for (const scene of sceneManager.getScenes()) {
+        for (const layer of scene.layers) {
+          const gen = registry.getGenerator(layer.generatorId);
+          if (gen) layer._cachedSteps = gen.generate(layer.params);
+        }
+      }
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+bus.on('layer:added', saveState);
+bus.on('layer:removed', saveState);
+bus.on('layer:updated', saveState);
+bus.on('scene:switch', saveState);
+window.addEventListener('beforeunload', saveState);
+
+// --- Boot ---
+if (!loadState()) {
+  createDefaultScene();
+}
+renderer.setScene(sceneManager.getActiveScene());
+renderer.start();
+
+wsClient.connect(`${wsProtocol}//${location.host}/ws`);
+
+console.log('Generative Sequencer initialized. Press Cmd+K to generate patterns.');
