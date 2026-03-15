@@ -1,0 +1,204 @@
+export class RadialRenderer {
+  constructor(canvas, bus, loopEngine) {
+    this._canvas = canvas;
+    this._ctx = canvas.getContext('2d');
+    this._bus = bus;
+    this._loop = loopEngine;
+    this._scene = null;
+    this._animId = null;
+    this._triggeredSteps = new Map(); // `${layerId}-${stepIndex}` -> timestamp
+
+    this._bus.on('step:trigger', ({ layerId, stepIndex }) => {
+      this._triggeredSteps.set(`${layerId}-${stepIndex}`, performance.now());
+    });
+
+    this._resize();
+    window.addEventListener('resize', () => this._resize());
+  }
+
+  setScene(scene) {
+    this._scene = scene;
+  }
+
+  start() {
+    if (this._animId) return;
+    const tick = () => {
+      this._draw();
+      this._animId = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  stop() {
+    if (this._animId) {
+      cancelAnimationFrame(this._animId);
+      this._animId = null;
+    }
+    this._draw();
+  }
+
+  _resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = this._canvas.getBoundingClientRect();
+    this._canvas.width = rect.width * dpr;
+    this._canvas.height = rect.height * dpr;
+    this._ctx.scale(dpr, dpr);
+    this._width = rect.width;
+    this._height = rect.height;
+  }
+
+  _draw() {
+    const ctx = this._ctx;
+    const cx = this._width / 2;
+    const cy = this._height / 2;
+
+    ctx.clearRect(0, 0, this._width, this._height);
+
+    if (!this._scene || this._scene.layers.length === 0) {
+      this._drawEmptyState(ctx, cx, cy);
+      return;
+    }
+
+    const layers = this._scene.layers;
+    const maxRings = 4;
+    const visibleLayers = layers.slice(0, maxRings);
+    const maxRadius = Math.min(cx, cy) * 0.85;
+    const minRadius = maxRadius * 0.25;
+    const ringSpacing = visibleLayers.length > 1
+      ? (maxRadius - minRadius) / (visibleLayers.length - 1)
+      : 0;
+
+    for (let i = 0; i < visibleLayers.length; i++) {
+      const layer = visibleLayers[i];
+      const radius = visibleLayers.length === 1
+        ? (minRadius + maxRadius) / 2
+        : minRadius + i * ringSpacing;
+      this._drawRing(ctx, cx, cy, radius, layer);
+    }
+
+    // Playhead
+    const angle = this._loop.getPlayheadAngle() * Math.PI * 2 - Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(
+      cx + Math.cos(angle) * (maxRadius + 20),
+      cy + Math.sin(angle) * (maxRadius + 20)
+    );
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Center dot
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#555';
+    ctx.fill();
+
+    // Cleanup old triggered steps (>300ms)
+    const now = performance.now();
+    for (const [key, t] of this._triggeredSteps) {
+      if (now - t > 300) this._triggeredSteps.delete(key);
+    }
+  }
+
+  _drawRing(ctx, cx, cy, radius, layer) {
+    const steps = layer.params.steps?.value || 16;
+    const color = layer.color || '#ffffff';
+
+    // Ring circle
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.1)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    if (layer.muted) return;
+
+    const generatedSteps = layer._cachedSteps || [];
+    const stepMap = new Map();
+    for (const s of generatedSteps) {
+      stepMap.set(s.position, s);
+    }
+
+    for (let i = 0; i < steps; i++) {
+      const angle = (i / steps) * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(angle) * radius;
+      const y = cy + Math.sin(angle) * radius;
+
+      const step = stepMap.get(i);
+      if (!step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fill();
+        continue;
+      }
+
+      const baseSize = 3 + (step.velocity / 127) * 5;
+      const alpha = 0.3 + step.probability * 0.7;
+
+      // Glow for recently triggered
+      const trigKey = `${layer.id}-${i}`;
+      const trigTime = this._triggeredSteps.get(trigKey);
+      let glowScale = 1;
+      if (trigTime) {
+        const elapsed = performance.now() - trigTime;
+        glowScale = 1 + Math.max(0, 1 - elapsed / 300) * 0.8;
+
+        // Glow halo
+        const glowAlpha = 0.2 * (1 - elapsed / 300);
+        if (glowAlpha > 0) {
+          ctx.beginPath();
+          ctx.arc(x, y, baseSize * glowScale * 1.5, 0, Math.PI * 2);
+          ctx.fillStyle = this._colorWithAlpha(color, glowAlpha);
+          ctx.fill();
+        }
+      }
+
+      ctx.beginPath();
+      ctx.arc(x, y, baseSize * glowScale, 0, Math.PI * 2);
+      ctx.fillStyle = this._colorWithAlpha(color, alpha);
+      ctx.fill();
+    }
+  }
+
+  _drawEmptyState(ctx, cx, cy) {
+    ctx.fillStyle = '#333';
+    ctx.font = '14px SF Mono, Fira Code, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Cmd+K to add a layer', cx, cy);
+  }
+
+  _colorWithAlpha(hex, alpha) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  /** Returns the layer under the given canvas coordinates, or null */
+  hitTest(canvasX, canvasY) {
+    if (!this._scene) return null;
+    const cx = this._width / 2;
+    const cy = this._height / 2;
+    const dist = Math.sqrt((canvasX - cx) ** 2 + (canvasY - cy) ** 2);
+
+    const layers = this._scene.layers.slice(0, 4);
+    const maxRadius = Math.min(cx, cy) * 0.85;
+    const minRadius = maxRadius * 0.25;
+    const ringSpacing = layers.length > 1
+      ? (maxRadius - minRadius) / (layers.length - 1)
+      : 0;
+    const hitMargin = 15;
+
+    for (let i = 0; i < layers.length; i++) {
+      const radius = layers.length === 1
+        ? (minRadius + maxRadius) / 2
+        : minRadius + i * ringSpacing;
+      if (Math.abs(dist - radius) < hitMargin) {
+        return layers[i];
+      }
+    }
+    return null;
+  }
+}
