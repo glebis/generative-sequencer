@@ -187,41 +187,40 @@ bus.on('layer:add-request', () => {
   addLayerToScene('euclidean', { steps: 8, pulses: 3, note: 60, velocity: 100 }, colorIdx);
 });
 
-bus.on('agent:result', async ({ result }) => {
+bus.on('agent:result', async ({ prompt, result }) => {
   if (result.error) {
     console.error('Agent error:', result.error);
     return;
   }
 
+  // Create a new scene titled from the prompt
+  const sceneTitle = prompt
+    ? prompt.replace(/^(add|create|make|generate)\s+(a|an|the)?\s*/i, '').slice(0, 40).trim() || prompt.slice(0, 40)
+    : 'Generated';
+  const bpm = result.scene?.bpm || sceneManager.getActiveScene()?.bpm || 120;
+  const newScene = sceneManager.createScene(sceneTitle, bpm);
+  sceneManager.setActiveScene(newScene.id);
+
   if (result.moduleId && result.path) {
     try {
       const mod = await registry.loadModule(result.path, result.type || 'generator');
-      const scene = sceneManager.getActiveScene();
-      if (scene) {
-        addLayerToScene(mod.id, {}, scene.layers.length);
-      }
+      addLayerToScene(mod.id, {}, 0);
     } catch (err) {
       console.error('Failed to load generated module:', err);
     }
   } else if (result.generatorId) {
-    const scene = sceneManager.getActiveScene();
-    if (scene) {
-      const rawParams = {};
-      if (result.params) {
-        for (const [k, v] of Object.entries(result.params)) {
-          rawParams[k] = typeof v === 'object' ? v.value : v;
-        }
+    const rawParams = {};
+    if (result.params) {
+      for (const [k, v] of Object.entries(result.params)) {
+        rawParams[k] = typeof v === 'object' ? v.value : v;
       }
-      const layer = addLayerToScene(
-        result.generatorId,
-        rawParams,
-        scene.layers.length
-      );
-      if (layer && result.voicePreset) {
-        sceneManager.updateLayer(layer.id, {
-          voice: { mode: 'compact', preset: result.voicePreset }
-        });
-      }
+    }
+    const layer = addLayerToScene(result.generatorId, rawParams, 0);
+    if (layer && result.voicePreset) {
+      sceneManager.updateLayer(layer.id, {
+        voice: { mode: 'compact', preset: result.voicePreset }
+      });
+    }
     }
   }
 });
