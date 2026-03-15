@@ -10,19 +10,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const isDev = process.env.NODE_ENV !== 'production';
 
-// Load .env file if present (takes priority over inherited env)
+// Load .env file if present (OVERRIDES inherited env, even with empty values)
 try {
   const envPath = path.join(__dirname, '.env');
   if (fs.existsSync(envPath)) {
     for (const line of fs.readFileSync(envPath, 'utf-8').split('\n')) {
-      const match = line.match(/^([A-Z_]+)=(.+)$/);
+      const match = line.match(/^([A-Z_]+)=(.*)/);
       if (match) process.env[match[1]] = match[2].trim();
     }
   }
 } catch (_) {}
 
-// If ANTHROPIC_API_KEY is "unset" or empty string, treat as no key
-const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+const apiKey = process.env.ANTHROPIC_API_KEY?.trim() || '';
 
 // Lazy-init Anthropic client
 let _anthropic: any = null;
