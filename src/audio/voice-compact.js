@@ -12,8 +12,9 @@ export function createCompactVoice(ctx, preset) {
   let effectNode = null;
 
   if (preset.effect?.type === 'delay') {
-    effectNode = ctx.createDelay(1.0);
-    effectNode.delayTime.value = (preset.effect.time || 200) / 1000;
+    const delaySeconds = (preset.effect.time || 200) / 1000;
+    effectNode = ctx.createDelay(Math.max(delaySeconds, 1.0));
+    effectNode.delayTime.value = delaySeconds;
     const feedback = ctx.createGain();
     feedback.gain.value = preset.effect.feedback || 0.3;
     effectNode.connect(feedback);
