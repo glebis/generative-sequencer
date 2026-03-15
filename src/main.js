@@ -221,7 +221,6 @@ bus.on('agent:result', async ({ prompt, result }) => {
         voice: { mode: 'compact', preset: result.voicePreset }
       });
     }
-    }
   }
 });
 
