@@ -109,6 +109,19 @@ async function ensureAudio() {
   }
 }
 
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  // Space = play/stop (unless typing in an input)
+  if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+    e.preventDefault();
+    if (loopEngine.playing) {
+      bus.emit('transport:stop-request', {});
+    } else {
+      bus.emit('transport:play', {});
+    }
+  }
+});
+
 bus.on('transport:play', async () => {
   await ensureAudio();
   const scene = sceneManager.getActiveScene();

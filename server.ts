@@ -100,7 +100,7 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
 
     if (!client) {
       // No API key — use local fallback
-      ws.send(JSON.stringify({ type: 'stream', requestId, token: 'Using local presets...' }));
+      ws.send(JSON.stringify({ type: 'stream', requestId, token: '[offline mode] Generating from keywords...' }));
       const result = generateLocalPattern(prompt);
       ws.send(JSON.stringify({ type: 'complete', requestId, result }));
       return;
@@ -138,29 +138,46 @@ function generateLocalPattern(prompt: string) {
   let filterFreq = 800;
   let adsr = { a: 5, d: 120, s: 0.3, r: 200 };
 
-  if (/kick|bass|low|sub/i.test(lower)) {
+  if (/kick|bass drum|low drum/i.test(lower)) {
     oscType = 'sine'; note = 36; filterFreq = 200;
     adsr = { a: 2, d: 200, s: 0.1, r: 100 };
-  } else if (/hat|hi-?hat|cymbal|tick/i.test(lower)) {
+  } else if (/bass|sub|low/i.test(lower)) {
+    oscType = 'triangle'; note = 36; filterFreq = 400;
+    adsr = { a: 5, d: 300, s: 0.5, r: 200 };
+  } else if (/hat|hi-?hat|cymbal|tick|click/i.test(lower)) {
     oscType = 'square'; note = 84; filterFreq = 6000;
     adsr = { a: 1, d: 30, s: 0, r: 30 };
-  } else if (/snare|clap|rim/i.test(lower)) {
+  } else if (/snare|clap|rim|crack/i.test(lower)) {
     oscType = 'sawtooth'; note = 72; filterFreq = 3000;
     adsr = { a: 1, d: 80, s: 0, r: 60 };
-  } else if (/bell|chime|metallic/i.test(lower)) {
+  } else if (/bell|chime|metallic|ring/i.test(lower)) {
     oscType = 'sine'; note = 72; filterFreq = 4000;
     adsr = { a: 2, d: 800, s: 0.2, r: 500 };
-  } else if (/pad|ambient|drone/i.test(lower)) {
+  } else if (/noise|pink|white|texture|hiss/i.test(lower)) {
+    oscType = 'sawtooth'; note = 96; filterFreq = 8000;
+    adsr = { a: 1, d: 15, s: 0, r: 10 };
+    generatorId = 'probabilistic';
+  } else if (/pad|ambient|drone|wash|atmo/i.test(lower)) {
     oscType = 'sawtooth'; note = 48; filterFreq = 600;
     adsr = { a: 200, d: 500, s: 0.6, r: 1000 };
+  } else if (/pluck|string|pizz/i.test(lower)) {
+    oscType = 'triangle'; note = 60; filterFreq = 2000;
+    adsr = { a: 2, d: 150, s: 0.1, r: 100 };
+  } else if (/lead|melody|synth/i.test(lower)) {
+    oscType = 'sawtooth'; note = 60; filterFreq = 1500;
+    adsr = { a: 5, d: 100, s: 0.5, r: 150 };
+  } else if (/pulse|blip|beep/i.test(lower)) {
+    oscType = 'square'; note = 72; filterFreq = 2000;
+    adsr = { a: 1, d: 40, s: 0, r: 30 };
   }
 
-  // Choose generator
-  let generatorId = 'euclidean';
-  if (/random|prob|chance|scatter/i.test(lower)) {
-    generatorId = 'probabilistic';
-  } else if (/pattern|sequence|manual/i.test(lower)) {
-    generatorId = 'step-sequencer';
+  // Choose generator (noise detection above may have already set it)
+  if (generatorId === 'euclidean') {
+    if (/random|prob|chance|scatter|noise|texture|sparse|generative/i.test(lower)) {
+      generatorId = 'probabilistic';
+    } else if (/pattern|sequence|manual|step/i.test(lower)) {
+      generatorId = 'step-sequencer';
+    }
   }
 
   const baseResult: any = {
