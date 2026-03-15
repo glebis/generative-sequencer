@@ -8,6 +8,15 @@ export class LayerSidebar {
 
     this._render();
 
+    // Pulse layer color swatch on step trigger
+    bus.on('step:trigger', ({ layerId }) => {
+      const swatch = this._container.querySelector(`[data-layer-id="${layerId}"] .color-swatch`);
+      if (swatch) {
+        swatch.classList.add('pulse');
+        setTimeout(() => swatch.classList.remove('pulse'), 120);
+      }
+    });
+
     bus.on('layer:added', () => this._render());
     bus.on('layer:removed', () => this._render());
     bus.on('layer:updated', ({ layer }) => {
