@@ -11,7 +11,7 @@ body {
 
 #app {
   display: grid;
-  grid-template-columns: 1fr 200px;
+  grid-template-columns: 1fr 260px;
   grid-template-rows: 1fr 60px;
   height: 100vh;
   width: 100vw;
@@ -116,41 +116,179 @@ body {
 }
 .scene-tab.active { color: #e0e0e0; border-color: #555; }
 
-.layer-dot {
+/* Sidebar */
+#layer-sidebar {
+  scrollbar-width: thin;
+  scrollbar-color: #333 #111;
+}
+
+.sidebar-header {
+  font-size: 11px;
+  color: #555;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.sidebar-add-btn { width: 100%; margin-top: 8px; font-size: 11px; }
+
+/* Layer items */
+.layer-item {
+  border: 1px solid #1a1a1a;
+  border-radius: 4px;
+  margin-bottom: 4px;
+  overflow: hidden;
+}
+.layer-item.expanded { border-color: #333; }
+
+.layer-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
-  border-radius: 4px;
+  gap: 6px;
+  padding: 6px 8px;
   cursor: pointer;
-  margin-bottom: 4px;
+  user-select: none;
 }
-.layer-dot:hover { background: #1a1a1a; }
-.layer-dot .color-swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-}
-.layer-dot .name { font-size: 12px; flex: 1; }
-.layer-dot .mute-btn { font-size: 10px; opacity: 0.5; cursor: pointer; }
-.layer-dot .mute-btn:hover { opacity: 1; }
+.layer-header:hover { background: #1a1a1a; }
 
-.stability-slider {
+.color-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.layer-name {
+  font-size: 11px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-mute {
+  font-size: 9px;
+  padding: 2px 4px;
+  border-radius: 2px;
+  opacity: 0.3;
+  cursor: pointer;
+  font-weight: bold;
+}
+.layer-mute:hover { opacity: 0.7; }
+.layer-mute.active { opacity: 1; color: #f66; }
+
+.layer-expand {
+  font-size: 9px;
+  color: #555;
+}
+
+/* Compact (collapsed) view */
+.layer-compact {
+  padding: 0 8px 6px;
+}
+
+/* Detail (expanded) view */
+.layer-detail {
+  padding: 4px 8px 8px;
+}
+
+.param-section {
+  margin-bottom: 6px;
+}
+
+.section-label {
+  font-size: 9px;
+  color: #555;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin: 6px 0 3px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid #1a1a1a;
+}
+
+.param-row {
+  display: grid;
+  grid-template-columns: 48px 1fr 40px;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.param-row label {
+  font-size: 9px;
+  color: #666;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.param-value {
+  font-size: 9px;
+  color: #888;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.param-value small {
+  font-size: 8px;
+  color: #555;
+}
+
+/* Sliders */
+.param-slider {
   -webkit-appearance: none;
   width: 100%;
-  height: 4px;
-  background: #333;
+  height: 3px;
+  background: #2a2a2a;
   border-radius: 2px;
   outline: none;
-}
-.stability-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 12px;
-  height: 12px;
-  background: #e0e0e0;
-  border-radius: 50%;
   cursor: pointer;
 }
+.param-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  background: #888;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.param-slider::-webkit-slider-thumb:hover { background: #bbb; }
+.param-slider:active::-webkit-slider-thumb { background: #fff; }
+
+/* Selects */
+.param-row select {
+  background: #1a1a1a;
+  border: 1px solid #333;
+  color: #ccc;
+  font-family: inherit;
+  font-size: 10px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  grid-column: 2 / -1;
+}
+
+/* Text inputs */
+.param-text {
+  background: #1a1a1a;
+  border: 1px solid #333;
+  color: #ccc;
+  font-family: inherit;
+  font-size: 10px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  grid-column: 2 / -1;
+}
+
+.sidebar-delete-btn {
+  width: 100%;
+  margin-top: 8px;
+  font-size: 10px;
+  padding: 4px 8px;
+  color: #f66;
+  border-color: #422;
+}
+.sidebar-delete-btn:hover { background: #2a1a1a; }
 
 .context-menu {
   position: fixed;

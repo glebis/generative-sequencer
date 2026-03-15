@@ -30,7 +30,7 @@ const transport = new Transport(
   document.getElementById('transport'), bus, loopEngine, sceneManager
 );
 const sidebar = new LayerSidebar(
-  document.getElementById('layer-sidebar'), bus, sceneManager
+  document.getElementById('layer-sidebar'), bus, sceneManager, registry
 );
 
 // WebSocket
@@ -201,6 +201,13 @@ bus.on('agent:result', async ({ result }) => {
       }
     }
   }
+});
+
+// Recreate voice when synth params change
+bus.on('voice:param-changed', ({ layerId, preset }) => {
+  if (!audioInited) return;
+  const voice = createCompactVoice(synthCore.ctx, preset);
+  synthCore.setVoice(layerId, voice);
 });
 
 bus.on('layer:mutated', ({ layerId, params }) => {

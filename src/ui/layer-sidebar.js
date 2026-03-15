@@ -1,14 +1,22 @@
 export class LayerSidebar {
-  constructor(container, bus, sceneManager) {
+  constructor(container, bus, sceneManager, registry) {
     this._container = container;
     this._bus = bus;
     this._scenes = sceneManager;
+    this._registry = registry;
+    this._expandedLayerId = null;
+
     this._render();
 
     bus.on('layer:added', () => this._render());
     bus.on('layer:removed', () => this._render());
-    bus.on('layer:updated', () => this._render());
-    bus.on('scene:switch', () => this._render());
+    bus.on('layer:updated', ({ layer }) => {
+      // Only full re-render if structure changed, otherwise update values in place
+      if (!this._container.querySelector(`[data-layer-id="${layer.id}"]`)) {
+        this._render();
+      }
+    });
+    bus.on('scene:switch', () => { this._expandedLayerId = null; this._render(); });
   }
 
   _render() {
@@ -19,47 +27,280 @@ export class LayerSidebar {
     }
 
     this._container.innerHTML = `
-      <div style="font-size:11px;color:#555;margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">Layers</div>
-      ${scene.layers.map(layer => `
-        <div class="layer-dot" data-layer-id="${layer.id}">
-          <div class="color-swatch" style="background:${layer.color}"></div>
-          <span class="name">${layer.generatorId}</span>
-          <span class="mute-btn" data-action="mute" data-layer-id="${layer.id}">
-            ${layer.muted ? 'M' : ''}
-          </span>
-        </div>
-        <div style="padding:0 8px 8px">
-          <label style="font-size:10px;color:#555">stability</label>
-          <input type="range" class="stability-slider" min="0" max="100" value="${layer.stability * 100}"
-                 data-layer-id="${layer.id}" data-action="stability">
-        </div>
-      `).join('')}
-      <button class="transport-btn" style="width:100%;margin-top:8px;font-size:11px" data-action="add-layer">
-        + Layer
-      </button>
+      <div class="sidebar-header">Layers</div>
+      ${scene.layers.map(layer => this._renderLayer(layer)).join('')}
+      <button class="transport-btn sidebar-add-btn" data-action="add-layer">+ Layer</button>
     `;
 
     this._bind();
   }
 
-  _bind() {
-    this._container.addEventListener('click', (e) => {
-      const action = e.target.dataset.action;
-      const layerId = e.target.dataset.layerId;
+  _renderLayer(layer) {
+    const expanded = this._expandedLayerId === layer.id;
+    const gen = this._registry?.getGenerator(layer.generatorId);
 
+    return `
+      <div class="layer-item ${expanded ? 'expanded' : ''}" data-layer-id="${layer.id}">
+        <div class="layer-header" data-action="toggle" data-layer-id="${layer.id}">
+          <div class="color-swatch" style="background:${layer.color}"></div>
+          <span class="layer-name">${layer.generatorId}</span>
+          <span class="layer-mute ${layer.muted ? 'active' : ''}" data-action="mute" data-layer-id="${layer.id}">M</span>
+          <span class="layer-expand">${expanded ? '▾' : '▸'}</span>
+        </div>
+
+        ${expanded ? this._renderLayerDetail(layer, gen) : `
+          <div class="layer-compact">
+            <div class="param-row">
+              <label>stability</label>
+              <input type="range" class="param-slider" min="0" max="100" value="${Math.round(layer.stability * 100)}"
+                     data-layer-id="${layer.id}" data-action="stability">
+              <span class="param-value">${Math.round(layer.stability * 100)}%</span>
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  _renderLayerDetail(layer, gen) {
+    const preset = layer.voice?.preset || {};
+    const adsr = preset.adsr || { a: 5, d: 120, s: 0.4, r: 200 };
+    const filter = preset.filter || { type: 'lowpass', freq: 800, q: 2.0 };
+    const effect = preset.effect || { type: 'none' };
+
+    return `
+      <div class="layer-detail">
+        <!-- Stability -->
+        <div class="param-section">
+          <div class="param-row">
+            <label>stability</label>
+            <input type="range" class="param-slider" min="0" max="100" value="${Math.round(layer.stability * 100)}"
+                   data-layer-id="${layer.id}" data-action="stability">
+            <span class="param-value">${Math.round(layer.stability * 100)}%</span>
+          </div>
+        </div>
+
+        <!-- Generator Params -->
+        <div class="param-section">
+          <div class="section-label">Generator</div>
+          ${this._renderGeneratorParams(layer, gen)}
+        </div>
+
+        <!-- Voice -->
+        <div class="param-section">
+          <div class="section-label">Voice</div>
+          <div class="param-row">
+            <label>osc</label>
+            <select data-layer-id="${layer.id}" data-action="voice-osc">
+              ${['sine', 'triangle', 'square', 'sawtooth'].map(t =>
+                `<option value="${t}" ${preset.oscType === t ? 'selected' : ''}>${t}</option>`
+              ).join('')}
+            </select>
+          </div>
+        </div>
+
+        <!-- ADSR -->
+        <div class="param-section">
+          <div class="section-label">Envelope</div>
+          ${this._renderSlider(layer.id, 'adsr-a', 'attack', adsr.a, 1, 2000, 'ms')}
+          ${this._renderSlider(layer.id, 'adsr-d', 'decay', adsr.d, 1, 2000, 'ms')}
+          ${this._renderSlider(layer.id, 'adsr-s', 'sustain', Math.round(adsr.s * 100), 0, 100, '%')}
+          ${this._renderSlider(layer.id, 'adsr-r', 'release', adsr.r, 1, 2000, 'ms')}
+        </div>
+
+        <!-- Filter -->
+        <div class="param-section">
+          <div class="section-label">Filter</div>
+          <div class="param-row">
+            <label>type</label>
+            <select data-layer-id="${layer.id}" data-action="filter-type">
+              ${['lowpass', 'highpass', 'bandpass'].map(t =>
+                `<option value="${t}" ${filter.type === t ? 'selected' : ''}>${t}</option>`
+              ).join('')}
+            </select>
+          </div>
+          ${this._renderSlider(layer.id, 'filter-freq', 'freq', filter.freq, 20, 20000, 'Hz', true)}
+          ${this._renderSlider(layer.id, 'filter-q', 'Q', Math.round(filter.q * 10), 1, 200, '', false, 10)}
+        </div>
+
+        <!-- Effect -->
+        <div class="param-section">
+          <div class="section-label">Effect</div>
+          <div class="param-row">
+            <label>type</label>
+            <select data-layer-id="${layer.id}" data-action="effect-type">
+              ${['none', 'delay'].map(t =>
+                `<option value="${t}" ${effect.type === t ? 'selected' : ''}>${t}</option>`
+              ).join('')}
+            </select>
+          </div>
+          ${effect.type === 'delay' ? `
+            ${this._renderSlider(layer.id, 'effect-time', 'time', effect.time || 200, 10, 1000, 'ms')}
+            ${this._renderSlider(layer.id, 'effect-feedback', 'feedback', Math.round((effect.feedback || 0.3) * 100), 0, 95, '%')}
+            ${this._renderSlider(layer.id, 'effect-mix', 'mix', Math.round((effect.mix || 0.2) * 100), 0, 100, '%')}
+          ` : ''}
+        </div>
+
+        <button class="transport-btn sidebar-delete-btn" data-action="remove" data-layer-id="${layer.id}">Remove Layer</button>
+      </div>
+    `;
+  }
+
+  _renderGeneratorParams(layer, gen) {
+    if (!gen || !layer.params) return '';
+    return Object.entries(layer.params).map(([key, param]) => {
+      if (key === 'pattern') {
+        // Pattern is a string, not a range
+        return `
+          <div class="param-row">
+            <label>${key}</label>
+            <input type="text" class="param-text" value="${param.value}"
+                   data-layer-id="${layer.id}" data-action="gen-param" data-param="${key}">
+          </div>
+        `;
+      }
+      const isFloat = param.step < 1;
+      const displayVal = isFloat ? param.value.toFixed(2) : param.value;
+      return `
+        <div class="param-row">
+          <label>${key}</label>
+          <input type="range" class="param-slider" min="${param.min}" max="${param.max}" step="${param.step}"
+                 value="${param.value}"
+                 data-layer-id="${layer.id}" data-action="gen-param" data-param="${key}">
+          <span class="param-value">${displayVal}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  _renderSlider(layerId, action, label, value, min, max, unit, log = false, divisor = 1) {
+    const displayVal = divisor > 1 ? (value / divisor).toFixed(1) : value;
+    return `
+      <div class="param-row">
+        <label>${label}</label>
+        <input type="range" class="param-slider" min="${min}" max="${max}" value="${value}"
+               data-layer-id="${layerId}" data-action="${action}" ${log ? 'data-log="true"' : ''} ${divisor > 1 ? `data-divisor="${divisor}"` : ''}>
+        <span class="param-value">${displayVal}${unit ? '<small>' + unit + '</small>' : ''}</span>
+      </div>
+    `;
+  }
+
+  _bind() {
+    // Use event delegation on container
+    this._container.onclick = (e) => {
+      const el = e.target.closest('[data-action]');
+      if (!el) return;
+      const action = el.dataset.action;
+      const layerId = el.dataset.layerId;
+
+      if (action === 'toggle' && layerId) {
+        this._expandedLayerId = this._expandedLayerId === layerId ? null : layerId;
+        this._render();
+      }
       if (action === 'mute' && layerId) {
+        e.stopPropagation();
         const layer = this._scenes.getLayer(layerId);
         if (layer) this._scenes.updateLayer(layerId, { muted: !layer.muted });
+        this._render();
       }
       if (action === 'add-layer') {
         this._bus.emit('layer:add-request', {});
       }
-    });
+      if (action === 'remove' && layerId) {
+        this._scenes.removeLayer(layerId);
+        this._expandedLayerId = null;
+      }
+    };
 
-    this._container.addEventListener('input', (e) => {
-      if (e.target.dataset.action === 'stability') {
-        const layerId = e.target.dataset.layerId;
-        this._scenes.updateLayer(layerId, { stability: parseInt(e.target.value) / 100 });
+    this._container.oninput = (e) => {
+      const el = e.target;
+      const action = el.dataset.action;
+      const layerId = el.dataset.layerId;
+      if (!action || !layerId) return;
+
+      const layer = this._scenes.getLayer(layerId);
+      if (!layer) return;
+
+      const val = parseFloat(el.value);
+      const valueSpan = el.parentElement?.querySelector('.param-value');
+
+      if (action === 'stability') {
+        layer.stability = val / 100;
+        if (valueSpan) valueSpan.textContent = Math.round(val) + '%';
+        return;
+      }
+
+      // Generator params
+      if (action === 'gen-param') {
+        const paramKey = el.dataset.param;
+        if (layer.params[paramKey]) {
+          layer.params[paramKey] = { ...layer.params[paramKey], value: val };
+          // Regenerate steps
+          const gen = this._registry?.getGenerator(layer.generatorId);
+          if (gen) layer._cachedSteps = gen.generate(layer.params);
+          const isFloat = layer.params[paramKey].step < 1;
+          if (valueSpan) valueSpan.textContent = isFloat ? val.toFixed(2) : val;
+        }
+        return;
+      }
+
+      // Voice params — update preset and emit for voice recreation
+      const preset = layer.voice?.preset;
+      if (!preset) return;
+
+      const divisor = parseFloat(el.dataset.divisor) || 1;
+      const realVal = divisor > 1 ? val / divisor : val;
+
+      if (action === 'adsr-a') { preset.adsr.a = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
+      if (action === 'adsr-d') { preset.adsr.d = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
+      if (action === 'adsr-s') { preset.adsr.s = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
+      if (action === 'adsr-r') { preset.adsr.r = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
+      if (action === 'filter-freq') { preset.filter.freq = val; if (valueSpan) valueSpan.innerHTML = val + '<small>Hz</small>'; }
+      if (action === 'filter-q') { preset.filter.q = realVal; if (valueSpan) valueSpan.textContent = realVal.toFixed(1); }
+      if (action === 'effect-time') { preset.effect.time = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
+      if (action === 'effect-feedback') { preset.effect.feedback = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
+      if (action === 'effect-mix') { preset.effect.mix = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
+
+      this._bus.emit('voice:param-changed', { layerId, preset });
+    };
+
+    this._container.onchange = (e) => {
+      const el = e.target;
+      if (el.tagName !== 'SELECT') return;
+      const action = el.dataset.action;
+      const layerId = el.dataset.layerId;
+      const layer = this._scenes.getLayer(layerId);
+      if (!layer?.voice?.preset) return;
+
+      const preset = layer.voice.preset;
+
+      if (action === 'voice-osc') { preset.oscType = el.value; }
+      if (action === 'filter-type') { preset.filter.type = el.value; }
+      if (action === 'effect-type') {
+        if (el.value === 'none') {
+          preset.effect = { type: 'none' };
+        } else if (el.value === 'delay') {
+          preset.effect = { type: 'delay', time: 200, feedback: 0.3, mix: 0.2 };
+        }
+        // Re-render to show/hide effect params
+        this._render();
+      }
+
+      this._bus.emit('voice:param-changed', { layerId, preset });
+    };
+
+    // Text input for pattern
+    this._container.addEventListener('change', (e) => {
+      const el = e.target;
+      if (el.dataset.action === 'gen-param' && el.type === 'text') {
+        const layerId = el.dataset.layerId;
+        const paramKey = el.dataset.param;
+        const layer = this._scenes.getLayer(layerId);
+        if (layer?.params[paramKey]) {
+          layer.params[paramKey] = { ...layer.params[paramKey], value: el.value };
+          const gen = this._registry?.getGenerator(layer.generatorId);
+          if (gen) layer._cachedSteps = gen.generate(layer.params);
+        }
       }
     });
   }
