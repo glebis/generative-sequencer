@@ -10,6 +10,9 @@ import { LayerSidebar } from './ui/layer-sidebar.js';
 import { CommandPalette } from './ui/command-palette.js';
 import { ContextActions } from './ui/context-actions.js';
 import { WSClient } from './net/ws-client.js';
+import { PresetManager } from './core/preset-manager.js';
+import { PresetBrowser } from './ui/preset-browser.js';
+import { builtInPresets } from './presets/built-in.js';
 
 // --- Init (HMR-safe: persist core state on window) ---
 if (!window.__seq) {
@@ -19,9 +22,11 @@ if (!window.__seq) {
     synthCore: new SynthCore(),
   };
   window.__seq.loopEngine = new LoopEngine(bus, window.__seq.synthCore, window.__seq.registry);
+  window.__seq.presetManager = new PresetManager(bus);
+  window.__seq.presetManager.registerBuiltIn(builtInPresets);
 }
 
-const { sceneManager, registry, synthCore, loopEngine } = window.__seq;
+const { sceneManager, registry, synthCore, loopEngine, presetManager } = window.__seq;
 
 const canvas = document.getElementById('radial-canvas');
 const renderer = new RadialRenderer(canvas, bus, loopEngine);
@@ -40,6 +45,10 @@ const palette = new CommandPalette(
   document.getElementById('command-palette'), bus, wsClient
 );
 const contextActions = new ContextActions(bus, sceneManager, registry, renderer);
+const presetBrowser = new PresetBrowser(bus, presetManager, sceneManager, registry);
+
+// Open preset browser via bus event (from transport button)
+bus.on('preset:open-browser', () => presetBrowser.show());
 
 // --- Default Scene ---
 const DEFAULT_COLORS = ['#4af626', '#26c8f6', '#f6a626', '#f626c8'];

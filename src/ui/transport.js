@@ -15,8 +15,9 @@ export class Transport {
       <label style="color:#888;font-size:12px">BPM</label>
       <input class="bpm-input" type="number" value="120" min="20" max="300">
       <div class="scene-tabs" style="display:flex;gap:4px;margin-left:auto;"></div>
+      <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
       <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
-      <button class="transport-btn" data-action="add-scene" style="font-size:11px">+ Scene</button>
+      <button class="transport-btn" data-action="add-scene" style="font-size:11px">+</button>
     `;
     this._updateSceneTabs();
   }
@@ -28,10 +29,42 @@ export class Transport {
       if (action === 'stop') this._bus.emit('transport:stop-request', {});
       if (action === 'dup-scene') this._bus.emit('scene:duplicate-request', {});
       if (action === 'add-scene') this._bus.emit('scene:create-request', {});
+      if (action === 'presets') this._bus.emit('preset:open-browser', {});
       if (action === 'select-scene') {
         this._scenes.setActiveScene(e.target.dataset.sceneId);
         this._updateSceneTabs();
       }
+    });
+
+    // Double-click scene tab to rename
+    this._container.addEventListener('dblclick', (e) => {
+      const tab = e.target.closest('[data-action="select-scene"]');
+      if (!tab) return;
+      const sceneId = tab.dataset.sceneId;
+      const scene = this._scenes.getScenes().find(s => s.id === sceneId);
+      if (!scene) return;
+
+      // Replace button with input
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'scene-tab-input';
+      input.value = scene.name;
+      tab.replaceWith(input);
+      input.focus();
+      input.select();
+
+      const commit = () => {
+        const newName = input.value.trim() || scene.name;
+        scene.name = newName;
+        this._updateSceneTabs();
+        this._bus.emit('scene:renamed', { scene });
+      };
+
+      input.addEventListener('blur', commit);
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
+        if (ev.key === 'Escape') { input.value = scene.name; input.blur(); }
+      });
     });
 
     const bpmInput = this._container.querySelector('.bpm-input');
