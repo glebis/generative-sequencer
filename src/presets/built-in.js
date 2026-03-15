@@ -60,6 +60,37 @@ export const builtInPresets = [
     },
   },
 
+  // === Steve Reich — Clapping Music ===
+  {
+    id: 'preset-clapping-music',
+    name: 'Clapping Music',
+    description: 'Interlocking Euclidean patterns that rotate against each other',
+    tags: ['minimal', 'percussive', 'reich'],
+    scene: {
+      bpm: 160,
+      layers: [
+        {
+          generatorId: 'euclidean',
+          params: {
+            steps: p(12, 1, 256, 1), pulses: p(8, 0, 64, 1),
+            rotation: p(0, 0, 255, 1), note: p(72, 0, 127, 1), velocity: p(110, 1, 127, 1),
+          },
+          voice: voice('square', { a: 1, d: 20, s: 0, r: 15 }, { type: 'bandpass', freq: 3000, q: 6 }),
+          color: '#f6a626', stability: 1.0,
+        },
+        {
+          generatorId: 'euclidean',
+          params: {
+            steps: p(12, 1, 256, 1), pulses: p(8, 0, 64, 1),
+            rotation: p(0, 0, 255, 1, true, 0.4), note: p(67, 0, 127, 1), velocity: p(90, 1, 127, 1),
+          },
+          voice: voice('square', { a: 1, d: 25, s: 0, r: 20 }, { type: 'bandpass', freq: 2200, q: 5 }),
+          color: '#f66626', stability: 0.6,
+        },
+      ],
+    },
+  },
+
   // === Philip Glass — Additive Rhythm ===
   {
     id: 'preset-additive-arcs',
