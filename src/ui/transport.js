@@ -15,6 +15,7 @@ export class Transport {
       <label style="color:#888;font-size:12px">BPM</label>
       <input class="bpm-input" type="number" value="120" min="20" max="300">
       <div class="scene-tabs" style="display:flex;gap:4px;margin-left:auto;"></div>
+      <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
       <button class="transport-btn" data-action="add-scene" style="font-size:11px">+ Scene</button>
     `;
     this._updateSceneTabs();
@@ -25,6 +26,7 @@ export class Transport {
       const action = e.target.dataset.action;
       if (action === 'play') this._bus.emit('transport:play', {});
       if (action === 'stop') this._bus.emit('transport:stop-request', {});
+      if (action === 'dup-scene') this._bus.emit('scene:duplicate-request', {});
       if (action === 'add-scene') this._bus.emit('scene:create-request', {});
       if (action === 'select-scene') {
         this._scenes.setActiveScene(e.target.dataset.sceneId);

@@ -157,6 +157,20 @@ bus.on('scene:create-request', () => {
   sceneManager.createScene(`Scene ${count + 1}`);
 });
 
+bus.on('scene:duplicate-request', () => {
+  const active = sceneManager.getActiveScene();
+  if (!active) return;
+  const dup = sceneManager.duplicateScene(active.id);
+  if (dup) {
+    // Cache steps for duplicated layers
+    for (const layer of dup.layers) {
+      const gen = registry.getGenerator(layer.generatorId);
+      if (gen) layer._cachedSteps = gen.generate(layer.params);
+    }
+    sceneManager.setActiveScene(dup.id);
+  }
+});
+
 bus.on('layer:add-request', () => {
   const scene = sceneManager.getActiveScene();
   if (!scene) return;

@@ -84,6 +84,27 @@ export class SceneManager {
     return null;
   }
 
+  duplicateScene(sceneId) {
+    const source = this._scenes.find(s => s.id === sceneId);
+    if (!source) return null;
+    const scene = {
+      id: `scene-${crypto.randomUUID().slice(0, 8)}`,
+      name: `${source.name} (copy)`,
+      bpm: source.bpm,
+      layers: source.layers.map(l => ({
+        ...l,
+        id: `layer-${crypto.randomUUID().slice(0, 8)}`,
+        params: JSON.parse(JSON.stringify(l.params)),
+        voice: JSON.parse(JSON.stringify(l.voice)),
+        muted: l.muted,
+        stability: l.stability,
+      })),
+    };
+    this._scenes.push(scene);
+    this._bus.emit('scene:created', { scene });
+    return scene;
+  }
+
   serialize() {
     return JSON.stringify({
       scenes: this._scenes,
