@@ -10,13 +10,27 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const isDev = process.env.NODE_ENV !== 'production';
 
-// Lazy-init Anthropic client — only when ANTHROPIC_API_KEY is set
+// Load .env file if present (takes priority over inherited env)
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, 'utf-8').split('\n')) {
+      const match = line.match(/^([A-Z_]+)=(.+)$/);
+      if (match) process.env[match[1]] = match[2].trim();
+    }
+  }
+} catch (_) {}
+
+// If ANTHROPIC_API_KEY is "unset" or empty string, treat as no key
+const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+
+// Lazy-init Anthropic client
 let _anthropic: any = null;
 async function getAnthropic() {
   if (_anthropic) return _anthropic;
-  if (!process.env.ANTHROPIC_API_KEY) return null;
+  if (!apiKey) return null;
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  _anthropic = new Anthropic();
+  _anthropic = new Anthropic({ apiKey });
   return _anthropic;
 }
 
@@ -80,12 +94,13 @@ async function main() {
     });
   });
 
-  const hasApiKey = !!process.env.ANTHROPIC_API_KEY;
   server.listen(PORT, () => {
     console.log(`Generative Sequencer running at http://localhost:${PORT}`);
-    if (!hasApiKey) {
-      console.log('  No ANTHROPIC_API_KEY set — Cmd+K uses local pattern presets');
-      console.log('  Set ANTHROPIC_API_KEY=sk-... to enable AI generation');
+    if (apiKey) {
+      console.log(`  API key: ${apiKey.slice(0, 12)}... (AI generation enabled)`);
+    } else {
+      console.log('  No API key — Cmd+K uses local pattern presets');
+      console.log('  Add ANTHROPIC_API_KEY=sk-... to .env file to enable AI generation');
     }
   });
 }
