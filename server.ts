@@ -147,6 +147,7 @@ function generateLocalPattern(prompt: string) {
   const pulses = nums.find(n => n >= 1 && n <= steps && n !== steps) || Math.ceil(steps * 0.3);
 
   // Detect instrument/character for voice preset
+  let generatorId = 'euclidean';
   let oscType = 'triangle';
   let note = 60;
   let filterFreq = 800;
