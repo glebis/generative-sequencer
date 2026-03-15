@@ -193,18 +193,28 @@ bus.on('agent:result', async ({ prompt, result }) => {
     return;
   }
 
-  // Create a new scene titled from the prompt
-  const sceneTitle = prompt
-    ? prompt.replace(/^(add|create|make|generate)\s+(a|an|the)?\s*/i, '').slice(0, 40).trim() || prompt.slice(0, 40)
-    : 'Generated';
-  const bpm = result.scene?.bpm || sceneManager.getActiveScene()?.bpm || 120;
-  const newScene = sceneManager.createScene(sceneTitle, bpm);
-  sceneManager.setActiveScene(newScene.id);
+  // Decide: add to current scene or create new scene
+  // "add" / "add a" prefixes → layer in current scene
+  // Everything else → new scene
+  const isAddLayer = /^add\b/i.test(prompt?.trim() || '');
+  const currentScene = sceneManager.getActiveScene();
+
+  if (!isAddLayer || !currentScene) {
+    // Create a new scene titled from the prompt
+    const sceneTitle = prompt
+      ? prompt.replace(/^(add|create|make|generate)\s+(a|an|the)?\s*/i, '').slice(0, 40).trim() || prompt.slice(0, 40)
+      : 'Generated';
+    const bpm = result.scene?.bpm || currentScene?.bpm || 120;
+    const newScene = sceneManager.createScene(sceneTitle, bpm);
+    sceneManager.setActiveScene(newScene.id);
+  }
+
+  const colorIdx = sceneManager.getActiveScene()?.layers.length || 0;
 
   if (result.moduleId && result.path) {
     try {
       const mod = await registry.loadModule(result.path, result.type || 'generator');
-      addLayerToScene(mod.id, {}, 0);
+      addLayerToScene(mod.id, {}, colorIdx);
     } catch (err) {
       console.error('Failed to load generated module:', err);
     }
@@ -215,7 +225,7 @@ bus.on('agent:result', async ({ prompt, result }) => {
         rawParams[k] = typeof v === 'object' ? v.value : v;
       }
     }
-    const layer = addLayerToScene(result.generatorId, rawParams, 0);
+    const layer = addLayerToScene(result.generatorId, rawParams, colorIdx);
     if (layer && result.voicePreset) {
       sceneManager.updateLayer(layer.id, {
         voice: { mode: 'compact', preset: result.voicePreset }
