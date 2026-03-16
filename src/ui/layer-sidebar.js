@@ -236,7 +236,7 @@ export class LayerSidebar {
         this._bus.emit('layer:add-request', {});
       }
       if (action === 'remove' && layerId) {
-        this._scenes.removeLayer(layerId);
+        this._bus.emit('layer:remove-request', { layerId });
         this._expandedLayerId = null;
       }
     };
