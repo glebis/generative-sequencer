@@ -113,7 +113,6 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
     const client = await getAnthropic();
 
     if (!client) {
-      // No API key — use local fallback
       ws.send(JSON.stringify({ type: 'stream', requestId, token: '[offline mode] Generating from keywords...' }));
       const result = generateLocalPattern(prompt);
       ws.send(JSON.stringify({ type: 'complete', requestId, result }));
@@ -121,15 +120,48 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
     }
 
     const isSimple = isSimpleRequest(prompt);
+    const systemPrompt = isSimple ? PATTERN_SYSTEM_PROMPT : MODULE_SYSTEM_PROMPT;
+    const maxTokens = isSimple ? 1024 : 4096;
 
-    if (isSimple) {
-      ws.send(JSON.stringify({ type: 'stream', requestId, token: 'Generating pattern config...' }));
-      const result = await generatePatternConfig(prompt);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+
+    try {
+      let fullText = '';
+      const stream = client.messages.stream({
+        model: 'claude-sonnet-4-6',
+        max_tokens: maxTokens,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: prompt }],
+      }, { signal: controller.signal });
+
+      stream.on('text', (text: string) => {
+        fullText += text;
+        try { ws.send(JSON.stringify({ type: 'stream', requestId, token: text })); } catch (_) {}
+      });
+
+      await stream.finalMessage();
+
+      let result;
+      if (isSimple) {
+        result = JSON.parse(fullText);
+      } else {
+        // Code generation — write file
+        const isVoice = /voice|synth|sound|tone|pad|lead|bass sound/i.test(prompt);
+        const type = isVoice ? 'voice' : 'generator';
+        const dir = type === 'voice' ? 'modules/voices' : 'modules/generators';
+        const idMatch = fullText.match(/id:\s*['"]([^'"]+)['"]/);
+        const moduleId = idMatch ? idMatch[1] : `gen-${Date.now()}`;
+        const filename = `${moduleId}.js`;
+        const filePath = path.join(__dirname, dir, filename);
+        fs.mkdirSync(path.join(__dirname, dir), { recursive: true });
+        fs.writeFileSync(filePath, fullText, 'utf-8');
+        result = { moduleId, path: `/${dir}/${filename}`, type };
+      }
+
       ws.send(JSON.stringify({ type: 'complete', requestId, result }));
-    } else {
-      ws.send(JSON.stringify({ type: 'stream', requestId, token: 'Generating module code...' }));
-      const result = await generateModuleCode(prompt, context);
-      ws.send(JSON.stringify({ type: 'complete', requestId, result }));
+    } finally {
+      clearTimeout(timeout);
     }
   } catch (err: any) {
     const message = err.name === 'AbortError'
