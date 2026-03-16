@@ -1,4 +1,4 @@
-# Musical Intelligence — Design Spec
+# Musical Intelligence — Design Spec (v2)
 
 ## Overview
 
@@ -6,18 +6,40 @@ Add harmonic awareness to the generative sequencer: scale-constrained note selec
 
 ## Architecture
 
-Three new layers inserted into the step generation pipeline:
-
 ```
 Scene
- └─ ScaleContext (root + scale + chord progression)
-     └─ Layer
-         ├─ Generator (rhythm: WHEN notes play — unchanged)
-         ├─ MelodicContext (contour + rules → WHAT note per step)
-         └─ Voice (HOW it sounds — unchanged)
+ ├─ ScaleContext { root, scale }
+ ├─ ChordProgression { chords[], mode, currentIndex }
+ └─ Layer
+     ├─ Generator (rhythm: positions + velocities + probabilities)
+     ├─ MelodicContext (contour + rules → per-step note assignment)
+     ├─ scaleOverride (optional, per-layer)
+     └─ Voice (unchanged)
 ```
 
-**Key principle:** Generators still only decide rhythm (step positions, velocities, probabilities). A new post-processing step maps each step's note from the melodic context. The existing mutation engine evolves melodic parameters alongside rhythm parameters.
+### Single Step Generation Pipeline
+
+**Critical fix from review:** All paths that generate steps must go through the same pipeline. Create a single function `generateLayerSteps(layer, scene, registry, seed)` that:
+
+1. Gets rhythm from `generator.generate(params)`
+2. If `layer.melodicContext` exists AND `layer.voice.mode !== 'sample'`, applies melodic mapping
+3. Otherwise, keeps generator's original note values
+
+This function is called from:
+- `LoopEngine._generateSteps()` — audio playback
+- `LoopEngine._mutateAndRegenerate()` — after mutation
+- `main.js addLayerToScene()` — initial cache
+- `main.js preset:loaded` handler — preset loading
+- `main.js agent:result` handler — agent generation
+- Sidebar/context-action param changes — UI updates
+
+All call the same function. No duplicate `gen.generate()` calls.
+
+### Opt-In Per Layer
+
+**Fix from review:** Melodic context is opt-in. Layers without `melodicContext` behave exactly as before. Sample-mode layers (`voice.mode === 'sample'`) skip melodic processing by default (drum samples shouldn't be repitched by the contour — they use their own rootNote/playbackRate system).
+
+A layer can explicitly set `layer.melodicContext = null` to disable, or `layer.melodicContext.enabled = false`.
 
 ## Component 1: Scale System
 
@@ -25,62 +47,48 @@ Scene
 
 ```javascript
 scene.scaleContext = {
-  root: 'D',                          // note name
-  rootMidi: 62,                        // MIDI number at octave 4
-  scale: 'dorian',                     // scale type key
-  notes: [0, 2, 3, 5, 7, 9, 10],      // semitone offsets from root
+  root: 'C',           // note name
+  scale: 'minor',      // scale type key
 }
 ```
 
+The `rootMidi` and interval array are derived at runtime from `root` + `scale` using `scale-utils.js`. Not stored — avoids sync issues.
+
 ### Built-in Scales
-
-| Key | Intervals | Character |
-|-----|-----------|-----------|
-| `major` | 0,2,4,5,7,9,11 | Bright, resolved |
-| `minor` | 0,2,3,5,7,8,10 | Dark, emotional |
-| `dorian` | 0,2,3,5,7,9,10 | Jazz, versatile |
-| `mixolydian` | 0,2,4,5,7,9,10 | Bluesy major |
-| `pentatonic` | 0,2,4,7,9 | Always safe |
-| `minor-pentatonic` | 0,3,5,7,10 | Blues, rock |
-| `whole-tone` | 0,2,4,6,8,10 | Floating, rootless |
-| `chromatic` | 0..11 | Atonal, all notes |
-| `harmonic-minor` | 0,2,3,5,7,8,11 | Eastern, dramatic |
-| `phrygian` | 0,1,3,5,7,8,10 | Spanish, dark |
-
-### Per-Layer Override
-
-Each layer can optionally override the scene scale:
-
-```javascript
-layer.scaleOverride = null;  // uses scene default
-// or:
-layer.scaleOverride = { root: 'G', scale: 'pentatonic' };
-```
-
-### Scale Helper
 
 ```javascript
 // src/core/scale-utils.js
-export const SCALES = { major: [0,2,4,5,7,9,11], minor: [0,2,3,5,7,8,10], ... };
+export const SCALES = {
+  'major':           [0, 2, 4, 5, 7, 9, 11],
+  'minor':           [0, 2, 3, 5, 7, 8, 10],
+  'dorian':          [0, 2, 3, 5, 7, 9, 10],
+  'mixolydian':      [0, 2, 4, 5, 7, 9, 10],
+  'pentatonic':      [0, 2, 4, 7, 9],
+  'minor-pentatonic': [0, 3, 5, 7, 10],
+  'whole-tone':      [0, 2, 4, 6, 8, 10],
+  'chromatic':       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  'harmonic-minor':  [0, 2, 3, 5, 7, 8, 11],
+  'phrygian':        [0, 1, 3, 5, 7, 8, 10],
+};
+
 export const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
 export function noteNameToMidi(name, octave = 4) {
   return NOTE_NAMES.indexOf(name) + (octave + 1) * 12;
 }
 
-export function getScaleNotes(rootMidi, scaleIntervals, lowMidi = 36, highMidi = 96) {
+// Get all MIDI notes in a scale within a range
+export function getScaleNotes(rootMidi, scaleIntervals, lowMidi = 24, highMidi = 108) {
   const notes = [];
-  for (let octave = -2; octave <= 8; octave++) {
-    for (const interval of scaleIntervals) {
-      const note = rootMidi + octave * 12 + interval;
-      if (note >= lowMidi && note <= highMidi) notes.push(note);
-    }
+  for (let midi = lowMidi; midi <= highMidi; midi++) {
+    const pc = ((midi - rootMidi) % 12 + 12) % 12;
+    if (scaleIntervals.includes(pc)) notes.push(midi);
   }
-  return notes.sort((a, b) => a - b);
+  return notes;
 }
 
-// Snap any MIDI note to nearest scale note
 export function snapToScale(midi, scaleNotes) {
+  if (scaleNotes.length === 0) return midi;
   let closest = scaleNotes[0];
   let minDist = Math.abs(midi - closest);
   for (const n of scaleNotes) {
@@ -90,17 +98,38 @@ export function snapToScale(midi, scaleNotes) {
   return closest;
 }
 
-// Get scale degree (0-based) of a note within a scale
-export function getScaleDegree(midi, rootMidi, scaleIntervals) {
-  const pc = ((midi - rootMidi) % 12 + 12) % 12;
-  return scaleIntervals.indexOf(pc);
+// Find the nearest note from a list (for chord gravity)
+export function snapToNearest(midi, noteList) {
+  if (noteList.length === 0) return midi;
+  let closest = noteList[0];
+  let minDist = Infinity;
+  for (const n of noteList) {
+    const d = Math.abs(midi - n);
+    if (d < minDist) { minDist = d; closest = n; }
+  }
+  return closest;
 }
+
+// Get scale degree index for interval constraints
+export function scaleDegreeDistance(midiA, midiB, scaleNotes) {
+  const idxA = scaleNotes.indexOf(snapToScale(midiA, scaleNotes));
+  const idxB = scaleNotes.indexOf(snapToScale(midiB, scaleNotes));
+  return Math.abs(idxA - idxB);
+}
+```
+
+### Per-Layer Override
+
+```javascript
+layer.scaleOverride = null;  // uses scene default
+// or:
+layer.scaleOverride = { root: 'G', scale: 'pentatonic' };
 ```
 
 ### UI
 
-- **Transport bar:** Root note dropdown (C through B) + scale type dropdown, placed after BPM input
-- **Per-layer:** Optional "Scale Override" toggle in expanded layer controls, showing root + scale dropdowns when enabled
+- Transport bar: root dropdown (C through B) + scale dropdown, after BPM
+- Per-layer: optional scale override toggle in expanded controls
 
 ## Component 2: Chord Progressions
 
@@ -108,232 +137,318 @@ export function getScaleDegree(midi, rootMidi, scaleIntervals) {
 
 ```javascript
 scene.chordProgression = {
-  enabled: false,                   // opt-in
-  mode: 'linear',                   // 'linear' | 'markov'
+  enabled: false,
   chords: [
-    { root: 0, type: 'min7', duration: 4 },   // Am7, 4 cycles
-    { root: 5, type: 'maj', duration: 4 },     // F, 4 cycles
-    { root: 0, type: 'maj', duration: 4 },     // C, 4 cycles
-    { root: 7, type: 'maj', duration: 4 },     // G, 4 cycles
+    { symbol: 'Am', rootOffset: 9, type: 'min', duration: 4 },
+    { symbol: 'F',  rootOffset: 5, type: 'maj', duration: 4 },
+    { symbol: 'C',  rootOffset: 0, type: 'maj', duration: 4 },
+    { symbol: 'G',  rootOffset: 7, type: 'maj', duration: 4 },
   ],
-  currentIndex: 0,                  // runtime: which chord is active
-  cycleCounter: 0,                  // runtime: cycles elapsed on current chord
-  markovWeights: null,              // auto-derived from linear sequence, or user-set
+  currentIndex: 0,
+  cycleCounter: 0,
 }
 ```
+
+**Fix from review:** `rootOffset` is semitones from C (absolute chromatic), NOT relative to scene root. This avoids ambiguity. The `symbol` field is display-only, parsed from user input.
 
 ### Chord Types
 
 ```javascript
 export const CHORD_TYPES = {
-  'maj':   [0, 4, 7],
-  'min':   [0, 3, 7],
-  'dim':   [0, 3, 6],
-  'aug':   [0, 4, 8],
-  'maj7':  [0, 4, 7, 11],
-  'min7':  [0, 3, 7, 10],
-  'dom7':  [0, 4, 7, 10],
-  'sus2':  [0, 2, 7],
-  'sus4':  [0, 5, 7],
+  'maj': [0, 4, 7],    'min': [0, 3, 7],
+  'dim': [0, 3, 6],    'aug': [0, 4, 8],
+  'maj7': [0, 4, 7, 11], 'min7': [0, 3, 7, 10],
+  'dom7': [0, 4, 7, 10], 'sus2': [0, 2, 7],
+  'sus4': [0, 5, 7],
 };
+
+// Get chord tones as MIDI notes across full range
+export function getChordTones(rootOffset, type, lowMidi = 24, highMidi = 108) {
+  const intervals = CHORD_TYPES[type] || CHORD_TYPES['maj'];
+  const tones = [];
+  for (let midi = lowMidi; midi <= highMidi; midi++) {
+    const pc = ((midi - rootOffset) % 12 + 12) % 12;
+    if (intervals.includes(pc)) tones.push(midi);
+  }
+  return tones;
+}
+
+// Parse chord symbols: "Am F C G" → array of chord objects
+export function parseChordString(str) {
+  return str.trim().split(/\s+/).map(symbol => {
+    const match = symbol.match(/^([A-G][#b]?)(m|min|maj|dim|aug|7|maj7|min7|dom7|sus2|sus4)?$/i);
+    if (!match) return null;
+    const rootName = match[1].replace('b', '#'); // normalize flats
+    const rootOffset = NOTE_NAMES.indexOf(rootName[0].toUpperCase() + (rootName[1] || ''));
+    let type = 'maj';
+    const suffix = (match[2] || '').toLowerCase();
+    if (suffix === 'm' || suffix === 'min') type = 'min';
+    else if (suffix === 'dim') type = 'dim';
+    else if (suffix === 'aug') type = 'aug';
+    else if (suffix === '7' || suffix === 'dom7') type = 'dom7';
+    else if (suffix === 'maj7') type = 'maj7';
+    else if (suffix === 'min7') type = 'min7';
+    else if (suffix === 'sus2') type = 'sus2';
+    else if (suffix === 'sus4') type = 'sus4';
+    return { symbol, rootOffset, type, duration: 4 };
+  }).filter(Boolean);
+}
 ```
 
 ### Chord Advancement
 
-The loop engine advances the chord at cycle boundaries (reusing the existing `cycle:complete` event). When ANY layer completes a cycle, increment the global cycle counter. When the counter reaches the current chord's duration, advance to the next chord and emit `chord:changed`.
+**Fix from review:** Chord duration is in **bars** (one bar = 4 beats at scene BPM = one full cycle of a 16-step layer at 4 beats/cycle). The loop engine tracks a `_barCounter` separate from per-layer cycle counters. A bar completes every `4 * 60 / bpm` seconds. This is independent of polymetric layer cycles.
 
-For **Markov mode**, instead of advancing to `currentIndex + 1`, select the next chord based on transition weights. Default weights are derived from the linear sequence: each chord's successor gets weight 0.7, all other chords in the sequence get 0.3 / (N-1). Users can edit the weight matrix for full control.
+```javascript
+// In LoopEngine
+_advanceChord() {
+  const prog = this._scene?.chordProgression;
+  if (!prog?.enabled || !prog.chords.length) return;
+  prog.cycleCounter++;
+  if (prog.cycleCounter >= prog.chords[prog.currentIndex].duration) {
+    prog.cycleCounter = 0;
+    prog.currentIndex = (prog.currentIndex + 1) % prog.chords.length;
+    this._bus.emit('chord:changed', {
+      chord: prog.chords[prog.currentIndex],
+      index: prog.currentIndex,
+    });
+  }
+}
+```
 
-### UI
+Called from `_schedule()` via a separate bar timer (every `4 * 60 / bpm` seconds).
 
-- **Scene-level panel:** "Harmony" section in transport bar or a dedicated overlay (Cmd+H). Shows the chord list as colored blocks on a timeline. Click to add/remove/edit chords. Toggle between linear and Markov.
-- **Simplified version for MVP:** Just a text input for chord symbols (like `Am F C G`) parsed into the data structure. Advanced Markov editor deferred.
+### UI (MVP)
+
+Text input in transport bar: `Am F C G` parsed via `parseChordString`. Current chord highlighted. Enable/disable toggle.
 
 ## Component 3: Melodic Contour
 
-### Contour System (per layer)
-
-Each layer has a `melodicContext` that determines how notes are distributed across steps:
+### MelodicContext (per layer)
 
 ```javascript
 layer.melodicContext = {
-  mode: 'preset',              // 'preset' | 'draw' | 'rules'
-
-  // Preset mode
-  preset: 'arc',               // contour shape name
-  octaveRange: 1,              // how many octaves the contour spans (1-3)
-  centerNote: 62,              // MIDI note at the center of the range
-
-  // Draw mode (overrides preset)
-  curve: null,                 // Float32Array normalized 0-1, length = step count
-                               // null = use preset
-
-  // Rules mode (modifies the result of preset or draw)
+  enabled: true,
+  contour: 'arc',          // preset name or null
+  octaveRange: 1,          // 1-3 octaves
+  // Rules — stored as param-schema objects for mutation compatibility
   rules: {
-    maxInterval: 4,            // max scale degrees between consecutive notes (1-7)
-    directionBias: 0.0,        // -1 (descending) to +1 (ascending), 0 = neutral
-    chordGravity: 0.5,         // 0 (ignore chords) to 1 (strongly prefer chord tones)
-    repeatChance: 0.1,         // probability of repeating the previous note
+    maxInterval:   { value: 4, min: 1, max: 7, step: 1, mutatable: true, drift: 0.1 },
+    directionBias: { value: 0, min: -1, max: 1, step: 0.1, mutatable: true, drift: 0.15 },
+    chordGravity:  { value: 0.5, min: 0, max: 1, step: 0.05, mutatable: true, drift: 0.1 },
+    repeatChance:  { value: 0.1, min: 0, max: 0.5, step: 0.05, mutatable: true, drift: 0.1 },
   },
 }
 ```
+
+**Fix from review:** Rules are ALWAYS in param-schema format (matching mutation engine). No plain-value form.
 
 ### Contour Presets
 
 ```javascript
 export const CONTOUR_PRESETS = {
-  'flat':     (i, n) => 0.5,
-  'rise':     (i, n) => i / (n - 1),
-  'fall':     (i, n) => 1 - i / (n - 1),
-  'arc':      (i, n) => Math.sin(Math.PI * i / (n - 1)),
-  'valley':   (i, n) => 1 - Math.sin(Math.PI * i / (n - 1)),
-  'zigzag':   (i, n) => (i % 2 === 0) ? 0.8 : 0.2,
-  'random-walk': null,  // special: generated via seeded random walk
-  'spiral':   (i, n) => (Math.sin(2 * Math.PI * i / (n - 1) * 2) + 1) / 2,
-  'stairs':   (i, n) => Math.floor(i / (n / 4)) / 3,
+  'flat':    (pos, total) => 0.5,
+  'rise':    (pos, total) => pos / Math.max(total - 1, 1),
+  'fall':    (pos, total) => 1 - pos / Math.max(total - 1, 1),
+  'arc':     (pos, total) => Math.sin(Math.PI * pos / Math.max(total - 1, 1)),
+  'valley':  (pos, total) => 1 - Math.sin(Math.PI * pos / Math.max(total - 1, 1)),
+  'zigzag':  (pos, total) => (pos % 2 === 0) ? 0.8 : 0.2,
+  'spiral':  (pos, total) => (Math.sin(4 * Math.PI * pos / Math.max(total - 1, 1)) + 1) / 2,
+  'stairs':  (pos, total) => Math.floor(pos / Math.max(total / 4, 1)) / 3,
 };
 ```
 
-Each preset is a function mapping `(stepIndex, totalSteps) → value [0-1]`, where 0 = lowest note in range, 1 = highest.
+**Fix from review:** Contour maps by `step.position` over the FULL step count (not by array index over sparse step array). This ensures consistent melodic mapping regardless of generator sparsity.
 
 ### Note Selection Algorithm
 
-When a generator produces a rhythm pattern, the melodic context post-processes it:
-
 ```javascript
-function applyMelodicContext(steps, melodicContext, scaleNotes, chordTones, seed) {
-  const rng = mulberry32(seed);
-  const contour = getContourValues(melodicContext, steps.length, rng);
-  const lowNote = melodicContext.centerNote - melodicContext.octaveRange * 6;
-  const highNote = melodicContext.centerNote + melodicContext.octaveRange * 6;
+// src/core/melodic-context.js
+import { snapToScale, snapToNearest, scaleDegreeDistance } from './scale-utils.js';
+
+function mulberry32(seed) {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function applyMelodicContext(steps, layer, scaleNotes, chordTones, seed) {
+  const mc = layer.melodicContext;
+  if (!mc?.enabled || scaleNotes.length === 0) return steps;
+
+  const totalSteps = layer.params.steps?.value || 16;
+  const centerNote = layer.params.note?.value ?? 60;
+  const octaves = mc.octaveRange || 1;
+  const lowNote = centerNote - octaves * 6;
+  const highNote = centerNote + octaves * 6;
   const rangeNotes = scaleNotes.filter(n => n >= lowNote && n <= highNote);
+  if (rangeNotes.length === 0) return steps;
 
-  let prevNote = melodicContext.centerNote;
+  const contourFn = CONTOUR_PRESETS[mc.contour] || CONTOUR_PRESETS['flat'];
+  const rng = mulberry32(seed);
+  const rules = {
+    maxInterval: mc.rules.maxInterval?.value ?? 4,
+    directionBias: mc.rules.directionBias?.value ?? 0,
+    chordGravity: mc.rules.chordGravity?.value ?? 0.5,
+    repeatChance: mc.rules.repeatChance?.value ?? 0.1,
+  };
 
-  return steps.map((step, i) => {
-    // 1. Get target from contour (0-1 → index in rangeNotes)
-    const targetIdx = Math.round(contour[i] * (rangeNotes.length - 1));
-    let targetNote = rangeNotes[targetIdx] || melodicContext.centerNote;
+  let prevNote = centerNote;
 
-    // 2. Apply chord gravity
-    if (chordTones.length > 0 && rng() < melodicContext.rules.chordGravity) {
-      targetNote = snapToNearest(targetNote, chordTones);
+  return steps.map(step => {
+    // Map by position over full step count, not array index
+    const contourVal = contourFn(step.position, totalSteps);
+    const targetIdx = Math.round(contourVal * (rangeNotes.length - 1));
+    let note = rangeNotes[targetIdx];
+
+    // Chord gravity
+    if (chordTones.length > 0 && rng() < rules.chordGravity) {
+      note = snapToNearest(note, chordTones);
     }
 
-    // 3. Apply max interval constraint
-    const maxSemitones = melodicContext.rules.maxInterval * 2; // rough: 2 semitones per scale degree
-    if (Math.abs(targetNote - prevNote) > maxSemitones) {
-      targetNote = prevNote + Math.sign(targetNote - prevNote) * maxSemitones;
-      targetNote = snapToScale(targetNote, scaleNotes);
+    // Max interval (in scale degrees, not semitones)
+    if (scaleDegreeDistance(note, prevNote, scaleNotes) > rules.maxInterval) {
+      const dir = note > prevNote ? 1 : -1;
+      const prevIdx = rangeNotes.indexOf(snapToScale(prevNote, rangeNotes));
+      const clampedIdx = Math.max(0, Math.min(rangeNotes.length - 1, prevIdx + dir * rules.maxInterval));
+      note = rangeNotes[clampedIdx];
     }
 
-    // 4. Apply direction bias
-    if (melodicContext.rules.directionBias !== 0 && rng() < Math.abs(melodicContext.rules.directionBias)) {
-      const dir = Math.sign(melodicContext.rules.directionBias);
-      const biasedNote = prevNote + dir * 2;
-      targetNote = snapToScale(biasedNote, scaleNotes);
+    // Direction bias
+    if (rules.directionBias !== 0 && rng() < Math.abs(rules.directionBias)) {
+      const dir = Math.sign(rules.directionBias);
+      const prevIdx = rangeNotes.indexOf(snapToScale(prevNote, rangeNotes));
+      const biasIdx = Math.max(0, Math.min(rangeNotes.length - 1, prevIdx + dir));
+      note = rangeNotes[biasIdx];
     }
 
-    // 5. Apply repeat chance
-    if (rng() < melodicContext.rules.repeatChance) {
-      targetNote = prevNote;
+    // Repeat chance
+    if (rng() < rules.repeatChance) {
+      note = prevNote;
     }
 
-    prevNote = targetNote;
-    return { ...step, note: targetNote };
+    prevNote = note;
+    return { ...step, note };
   });
 }
 ```
 
-### Drawable Contour
+## Component 4: Integration
 
-A small canvas (200x60px) in the expanded layer controls. User draws with mouse; the Y values are sampled into a Float32Array normalized 0-1. When `curve` is set, it overrides the preset.
-
-Implementation: HTML canvas with mousedown/mousemove handlers, resampled to `stepCount` points.
-
-### UI (Progressive Disclosure)
-
-**Collapsed layer:** No melodic controls visible (just stability slider as before).
-
-**Expanded layer — simple mode:** Contour preset dropdown (flat, rise, fall, arc, etc.) + octave range slider (1-3).
-
-**Expanded layer — advanced (toggle):** Draw canvas for custom contour + rule sliders (maxInterval, directionBias, chordGravity, repeatChance).
-
-## Component 4: Integration with Existing Systems
-
-### Generator Changes
-
-Generators are NOT modified. They still produce `{ position, note, velocity, probability }` steps. The `note` field from the generator becomes the `centerNote` for the melodic context (backward compatible — if no melodic context is set, the generator's note is used as-is).
-
-### Mutation Engine Changes
-
-The melodic context params (`octaveRange`, `centerNote`, `rules.*`) are added to the mutatable param schema:
+### generateLayerSteps — single pipeline
 
 ```javascript
-melodicContext.rules = {
-  maxInterval:    { value: 4, min: 1, max: 7, step: 1, mutatable: true, drift: 0.1 },
-  directionBias:  { value: 0, min: -1, max: 1, step: 0.1, mutatable: true, drift: 0.15 },
-  chordGravity:   { value: 0.5, min: 0, max: 1, step: 0.05, mutatable: true, drift: 0.1 },
-  repeatChance:   { value: 0.1, min: 0, max: 0.5, step: 0.05, mutatable: true, drift: 0.1 },
+// src/core/step-pipeline.js
+import { applyMelodicContext } from './melodic-context.js';
+import { getScaleNotes, noteNameToMidi } from './scale-utils.js';
+import { getChordTones } from './chord-utils.js';
+import { SCALES } from './scale-utils.js';
+
+export function generateLayerSteps(layer, scene, registry, seed) {
+  const gen = registry.getGenerator(layer.generatorId);
+  if (!gen) return [];
+
+  // 1. Generate rhythm
+  let steps = gen.generate(layer.params);
+
+  // 2. Apply melodic context (skip for sample voice and disabled layers)
+  if (layer.melodicContext?.enabled && layer.voice?.mode !== 'sample') {
+    const sc = layer.scaleOverride || scene.scaleContext || { root: 'C', scale: 'major' };
+    const rootMidi = noteNameToMidi(sc.root, 0); // octave 0 as base
+    const scaleIntervals = SCALES[sc.scale] || SCALES['major'];
+    const scaleNotes = getScaleNotes(rootMidi, scaleIntervals);
+
+    let chordTones = [];
+    if (scene.chordProgression?.enabled && scene.chordProgression.chords.length > 0) {
+      const chord = scene.chordProgression.chords[scene.chordProgression.currentIndex];
+      if (chord) chordTones = getChordTones(chord.rootOffset, chord.type);
+    }
+
+    steps = applyMelodicContext(steps, layer, scaleNotes, chordTones, seed);
+  }
+
+  return steps;
 }
 ```
 
-The mutation engine's `mutateParams` function works on these the same way it works on generator params — drift scaled by `(1 - stability)`.
+### SceneManager Changes
 
-### Loop Engine Changes
+Add `scaleContext` to `createScene`, `duplicateScene`, and `serialize/deserialize`:
 
-In `_mutateAndRegenerate`:
+```javascript
+createScene(name, bpm = 120) {
+  const scene = {
+    id: ..., name, bpm,
+    scaleContext: { root: 'C', scale: 'minor' },
+    chordProgression: { enabled: false, chords: [], currentIndex: 0, cycleCounter: 0 },
+    layers: [],
+  };
+}
+```
 
-1. Mutate generator params (existing)
-2. Mutate melodic context rules (new)
-3. Generate rhythm steps via `generator.generate(params)` (existing)
-4. Apply melodic context to steps (new): `steps = applyMelodicContext(steps, layer.melodicContext, scaleNotes, chordTones, seed)`
-5. Cache steps on layer (existing)
+Add `melodicContext` to `addLayer` (optional, defaults to null for backward compat):
 
-### Chord Advancement
+```javascript
+addLayer({ generatorId, params, color, voice, stability, melodicContext, scaleOverride }) {
+  // ...existing...
+  melodicContext: melodicContext || null,
+  scaleOverride: scaleOverride || null,
+}
+```
 
-Add to `_schedule()`: after checking for cycle completion, check if the global cycle counter should advance the chord. Emit `chord:changed` event.
+### LoopEngine Changes
 
-### Preset Compatibility
+- `_generateSteps(layerId)` calls `generateLayerSteps(layer, this._scene, this._registry, seed)` instead of `gen.generate(layer.params)` directly
+- `_mutateAndRegenerate` also mutates `layer.melodicContext.rules` via `mutateParams`
+- Bar timer for chord advancement: separate `setInterval` at bar duration
+- Seed derived from `layer.id + cycleCount` for deterministic melody per cycle
 
-Existing presets continue to work unchanged. When `layer.melodicContext` is undefined or null, the system falls back to the generator's flat `note` param. New presets can include `melodicContext` in their layer data.
+### Mutation Engine
 
-## Component 5: New Files
+No changes needed — `mutateParams` already handles any object with `{ value, min, max, step, mutatable, drift }` fields. Just pass `layer.melodicContext.rules` to it.
+
+### Preset Changes
+
+Add `melodicContext` and `scaleContext` to 2-3 existing presets as demonstrations. Presets without these fields continue working unchanged.
+
+## New Files
 
 | File | Purpose |
 |------|---------|
-| `src/core/scale-utils.js` | Scale definitions, note math, snap-to-scale |
-| `src/core/chord-utils.js` | Chord types, progression logic, Markov transitions |
-| `src/core/melodic-context.js` | Contour presets, note selection algorithm, drawable curve |
-| `src/ui/scale-selector.js` | Root + scale dropdowns for transport bar |
-| `src/ui/chord-editor.js` | Chord progression timeline/input |
-| `src/ui/contour-canvas.js` | Drawable contour mini-canvas |
+| `src/core/scale-utils.js` | Scales, note math, snap functions |
+| `src/core/chord-utils.js` | Chord types, parsing, tone generation |
+| `src/core/melodic-context.js` | Contour presets, note selection algorithm |
+| `src/core/step-pipeline.js` | Single authoritative step generation function |
 
-### Modified Files
+## Modified Files
 
 | File | Change |
 |------|--------|
-| `src/core/loop-engine.js` | Melodic post-processing in `_mutateAndRegenerate`, chord advancement |
-| `src/core/scene-manager.js` | `scaleContext` and `chordProgression` on scene schema |
-| `src/core/mutation-engine.js` | Support for melodic context rule params |
-| `src/ui/layer-sidebar.js` | Contour controls, scale override, melodic rule sliders |
-| `src/ui/transport.js` | Scale selector, chord editor trigger |
-| `src/main.js` | Wire new components, handle chord:changed event |
-| `src/presets/built-in.js` | Add melodicContext to select presets as examples |
+| `src/core/loop-engine.js` | Use step-pipeline, chord bar timer, melodic mutation |
+| `src/core/scene-manager.js` | scaleContext + chordProgression on scene, melodicContext on layer |
+| `src/ui/layer-sidebar.js` | Contour dropdown, octave range, rule sliders, scale override |
+| `src/ui/transport.js` | Root + scale dropdowns, chord text input |
+| `src/main.js` | Wire step-pipeline everywhere, chord:changed handler |
+| `src/presets/built-in.js` | Add melodicContext to 2-3 presets |
 
 ## MVP Scope
 
 **In:**
-- Scale system (scene + per-layer override) with 10 scales
-- Contour presets (8 shapes) with octave range
-- Rule-based melody (4 params: maxInterval, directionBias, chordGravity, repeatChance)
-- Linear chord progression (text input: `Am F C G`)
-- Mutation of melodic params
-- 2-3 updated presets demonstrating melodic features
+- Scale system (10 scales, scene-level + per-layer override)
+- 8 contour presets with octave range
+- 4 rule params (maxInterval, directionBias, chordGravity, repeatChance)
+- Linear chord progression via text input
+- Step-pipeline unification
+- Melodic param mutation
+- Sample voice bypass
+- 2-3 melodic presets
 
 **Deferred:**
 - Drawable contour canvas
 - Markov chord mode
-- Chord weight editor
-- Per-step note editing (clicking dots to change pitch)
-- Scale-colored radial dots (dot hue = scale degree)
+- Per-step note editing
+- Scale-colored radial dots
