@@ -7,13 +7,30 @@ export class RadialRenderer {
     this._scene = null;
     this._animId = null;
     this._triggeredSteps = new Map(); // `${layerId}-${stepIndex}` -> timestamp
+    this._selectedLayerId = null;
 
     this._bus.on('step:trigger', ({ layerId, stepIndex }) => {
       this._triggeredSteps.set(`${layerId}-${stepIndex}`, performance.now());
     });
 
+    // Click on canvas to select a layer ring
+    this._canvas.addEventListener('click', (e) => {
+      const rect = this._canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const layer = this.hitTest(x, y);
+      if (layer) {
+        this._selectedLayerId = layer.id;
+        this._bus.emit('layer:select', { layerId: layer.id });
+      }
+    });
+
     this._resize();
     window.addEventListener('resize', () => this._resize());
+  }
+
+  setSelectedLayer(layerId) {
+    this._selectedLayerId = layerId;
   }
 
   setScene(scene) {
@@ -106,11 +123,17 @@ export class RadialRenderer {
     const steps = layer.params.steps?.value || 16;
     const color = layer.color || '#ffffff';
 
-    // Ring circle
+    // Ring circle (highlight if selected)
+    const isSelected = layer.id === this._selectedLayerId;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.1)';
-    ctx.lineWidth = 1;
+    if (isSelected) {
+      ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.15)' : this._colorWithAlpha(color, 0.4);
+      ctx.lineWidth = 2.5;
+    } else {
+      ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.1)';
+      ctx.lineWidth = 1;
+    }
     ctx.stroke();
 
     if (layer.muted) return;

@@ -327,6 +327,11 @@ if (!window.__seqHandlersWired) {
     synthCore.setVoice(layerId, voice);
   });
 
+  // Sync ring highlight with layer selection
+  bus.on('layer:select', ({ layerId }) => {
+    renderer.setSelectedLayer(layerId);
+  });
+
   bus.on('layer:mutated', ({ layerId, params }) => {
     const scene = sceneManager.getActiveScene();
     if (!scene) return;
