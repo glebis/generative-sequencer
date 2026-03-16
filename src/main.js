@@ -378,6 +378,11 @@ if (!window.__seqHandlersWired) {
     renderer.setSelectedLayer(layerId);
   });
 
+  bus.on('extinction:request', () => {
+    if (!loopEngine.playing) return;
+    loopEngine.triggerExtinction(0.8);
+  });
+
   bus.on('layer:mutated', ({ layerId }) => {
     const scene = sceneManager.getActiveScene();
     if (!scene) return;
