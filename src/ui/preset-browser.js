@@ -273,8 +273,7 @@ export class PresetBrowser {
   }
 
   _deletePreset(id) {
-    this._presets.deletePreset(id);
-    this._render();
+    this._bus.emit('preset:delete-request', { presetId: id });
   }
 
   _exportPreset(id) {

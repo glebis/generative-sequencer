@@ -12,6 +12,7 @@ import { ContextActions } from './ui/context-actions.js';
 import { WSClient } from './net/ws-client.js';
 import { PresetManager } from './core/preset-manager.js';
 import { PresetBrowser } from './ui/preset-browser.js';
+import { Toast } from './ui/toast.js';
 import { builtInPresets } from './presets/built-in.js';
 
 // --- Init (HMR-safe: persist core state on window) ---
@@ -47,8 +48,41 @@ const palette = new CommandPalette(
 const contextActions = new ContextActions(bus, sceneManager, registry, renderer);
 const presetBrowser = new PresetBrowser(bus, presetManager, sceneManager, registry);
 
+const toast = new Toast();
+
 // Open preset browser via bus event (from transport button)
 bus.on('preset:open-browser', () => presetBrowser.show());
+
+bus.on('layer:remove-request', ({ layerId }) => {
+  const layer = sceneManager.getLayer(layerId);
+  if (!layer) return;
+  const scene = sceneManager.getActiveScene();
+  const layerData = JSON.parse(JSON.stringify(layer));
+  sceneManager.removeLayer(layerId);
+  toast.show(`Removed ${layer.generatorId} layer`, () => {
+    const restored = sceneManager.addLayer({
+      generatorId: layerData.generatorId,
+      params: layerData.params,
+      color: layerData.color,
+      voice: layerData.voice,
+      stability: layerData.stability,
+    });
+    if (restored) {
+      const gen = registry.getGenerator(restored.generatorId);
+      if (gen) restored._cachedSteps = gen.generate(restored.params);
+    }
+  });
+});
+
+bus.on('preset:delete-request', ({ presetId }) => {
+  const preset = presetManager.getPresetById(presetId);
+  if (!preset) return;
+  const presetData = JSON.parse(JSON.stringify(preset));
+  presetManager.deletePreset(presetId);
+  toast.show(`Deleted "${preset.name}"`, () => {
+    presetManager.importPreset(JSON.stringify(presetData));
+  });
+});
 
 // --- Default Scene ---
 const DEFAULT_COLORS = ['#4af626', '#26c8f6', '#f6a626', '#f626c8'];
