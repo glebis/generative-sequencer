@@ -337,19 +337,25 @@ if (!window.__seqHandlersWired) {
   bus.on('voice:param-changed', ({ layerId, preset }) => {
     if (!audioInited) return;
     const layer = sceneManager.getLayer(layerId);
+    if (!layer) return;
+
     const existing = synthCore.getVoice(layerId);
-    if (existing?.updatePreset) {
-      // Live-update without interrupting sound
+    // Detect voice mode change — must recreate entire voice
+    const existingIsSample = !!existing?.setBuffer;
+    const needsSample = layer.voice?.mode === 'sample';
+    const modeChanged = existingIsSample !== needsSample;
+
+    if (modeChanged || !existing?.updatePreset) {
+      // Mode switched or no existing voice — full recreation
+      const voice = createVoiceForLayer(synthCore.ctx, layer);
+      synthCore.setVoice(layerId, voice);
+    } else {
+      // Same mode — live-update without interrupting sound
       existing.updatePreset(preset);
-      // Update sample buffer if sample changed
-      if (layer?.voice?.mode === 'sample' && existing.setBuffer) {
+      if (needsSample && existing.setBuffer) {
         const buffer = sampleLibrary.get(preset.sampleId);
         existing.setBuffer(buffer);
       }
-    } else {
-      // Fallback: recreate voice (e.g., first time or after dispose)
-      const voice = layer ? createVoiceForLayer(synthCore.ctx, layer) : createCompactVoice(synthCore.ctx, preset);
-      synthCore.setVoice(layerId, voice);
     }
   });
 

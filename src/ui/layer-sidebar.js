@@ -49,6 +49,7 @@ export class LayerSidebar {
 
   setSampleList(list) {
     this._sampleList = list;
+    if (this._expandedLayerId) this._render();
   }
 
   _render() {
@@ -265,8 +266,8 @@ export class LayerSidebar {
       const layerId = el.dataset.layerId;
 
       if (action === 'toggle' && layerId) {
-        this._expandedLayerId = this._expandedLayerId === layerId ? null : layerId;
-        this._render();
+        // Emit layer:select — the bus handler toggles expand + renderer highlights ring
+        this._bus.emit('layer:select', { layerId: this._expandedLayerId === layerId ? null : layerId });
       }
       if (action === 'mute' && layerId) {
         e.stopPropagation();

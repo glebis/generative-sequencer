@@ -19,17 +19,26 @@ export class SampleLibrary {
 
   async loadFromUrl(ctx, id, url) {
     const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`Failed to load sample from ${url}: ${resp.status}`);
     const ab = await resp.arrayBuffer();
-    const buffer = await ctx.decodeAudioData(ab);
-    this._buffers.set(id, buffer);
-    return buffer;
+    try {
+      const buffer = await ctx.decodeAudioData(ab);
+      this._buffers.set(id, buffer);
+      return buffer;
+    } catch (err) {
+      throw new Error(`Failed to decode audio from ${url}: ${err.message}`);
+    }
   }
 
   async loadFromFile(ctx, file) {
     const ab = await file.arrayBuffer();
-    const buffer = await ctx.decodeAudioData(ab);
-    const id = file.name.replace(/\.[^.]+$/, '');
-    this._buffers.set(id, buffer);
-    return { id, buffer };
+    try {
+      const buffer = await ctx.decodeAudioData(ab);
+      const id = file.name.replace(/\.[^.]+$/, '');
+      this._buffers.set(id, buffer);
+      return { id, buffer };
+    } catch (err) {
+      throw new Error(`Failed to decode ${file.name}: ${err.message}`);
+    }
   }
 }
