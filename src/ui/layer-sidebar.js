@@ -1,3 +1,5 @@
+import { escapeHtml } from '../core/utils.js';
+
 export class LayerSidebar {
   constructor(container, bus, sceneManager, registry) {
     this._container = container;
@@ -68,7 +70,7 @@ export class LayerSidebar {
       <div class="layer-item ${expanded ? 'expanded' : ''}" data-layer-id="${layer.id}">
         <div class="layer-header" data-action="toggle" data-layer-id="${layer.id}">
           <div class="color-swatch" style="background:${layer.color}"></div>
-          <span class="layer-name">${layer.generatorId}</span>
+          <span class="layer-name">${escapeHtml(layer.generatorId)}</span>
           <span class="layer-mute ${layer.muted ? 'active' : ''}" data-action="mute" data-layer-id="${layer.id}">M</span>
           <span class="layer-expand">▸</span>
         </div>

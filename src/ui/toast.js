@@ -1,3 +1,5 @@
+import { escapeHtml } from '../core/utils.js';
+
 export class Toast {
   constructor() {
     this._el = document.createElement('div');
@@ -11,7 +13,7 @@ export class Toast {
     toast.className = 'toast';
     toast.style.pointerEvents = 'auto';
     toast.innerHTML = `
-      <span class="toast-msg">${message}</span>
+      <span class="toast-msg">${escapeHtml(message)}</span>
       ${undoFn ? '<button class="toast-undo">Undo</button>' : ''}
     `;
     this._el.appendChild(toast);
