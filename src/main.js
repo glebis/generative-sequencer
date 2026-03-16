@@ -229,6 +229,10 @@ bus.on('layer:add-request', () => {
   addLayerToScene('euclidean', { steps: 8, pulses: 3, note: 60, velocity: 100 }, colorIdx);
 });
 
+bus.on('agent:ask-layer', ({ layerId, generatorId, params }) => {
+  palette.showWithContext({ layerId, generatorId, params });
+});
+
 bus.on('agent:result', async ({ prompt, result }) => {
   if (result.error) {
     console.error('Agent error:', result.error);

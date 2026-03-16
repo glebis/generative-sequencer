@@ -47,16 +47,26 @@ export class CommandPalette {
     this._input.focus();
   }
 
+  showWithContext(context) {
+    this._layerContext = context;
+    this.show();
+    this._input.placeholder = `Modify ${context.generatorId} layer...`;
+  }
+
   hide() {
     this._visible = false;
     this._container.classList.add('hidden');
+    this._layerContext = null;
+    this._input.placeholder = 'Describe a pattern or voice...';
   }
 
   _submit(prompt) {
     this._response.textContent = 'Generating...';
     this._input.disabled = true;
 
-    this._ws.generate(prompt, {}, {
+    const context = this._layerContext || {};
+    this._layerContext = null;
+    this._ws.generate(prompt, context, {
       onStream: (token) => {
         if (this._response.textContent === 'Generating...') {
           this._response.textContent = '';

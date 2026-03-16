@@ -25,6 +25,9 @@ export class ContextActions {
     const gen = this._registry.getGenerator(layer.generatorId);
     const actions = gen?.actions || [];
     const globalActions = [
+      { label: 'Ask Agent...', apply: null, action: () => {
+        this._bus.emit('agent:ask-layer', { layerId: layer.id, generatorId: layer.generatorId, params: layer.params });
+      }},
       { label: 'Remove layer', apply: null, action: () => this._scenes.removeLayer(layer.id) },
     ];
 
