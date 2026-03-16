@@ -390,6 +390,25 @@ if (!window.__seqHandlersWired) {
     if (!layer) return;
     layer._cachedSteps = generateLayerSteps(layer, scene, registry, Date.now());
   });
+
+  // Ring edit mode
+  bus.on('param:edit-request', ({ layerId, paramKey, paramMin, paramMax, paramStep }) => {
+    renderer.enterEditMode(layerId, paramKey, paramMin, paramMax, paramStep);
+  });
+
+  bus.on('param:edit-end', () => {
+    renderer.exitEditMode();
+  });
+
+  bus.on('param:edited', ({ layerId, paramKey, value }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer) return;
+    const gen = registry.getGenerator(layer.generatorId);
+    if (gen) {
+      layer._cachedSteps = generateLayerSteps(layer, sceneManager.getActiveScene(), registry, Date.now());
+    }
+    bus.emit('layer:updated', { layer });
+  });
 }
 
 // --- Persistence ---

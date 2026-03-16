@@ -254,7 +254,7 @@ export class LayerSidebar {
       const displayVal = isFloat ? param.value.toFixed(2) : param.value;
       return `
         <div class="param-row">
-          <label>${key}</label>
+          <label class="param-label-clickable" data-action="edit-param" data-layer-id="${layer.id}" data-param="${key}">${key}</label>
           <input type="range" class="param-slider" min="${param.min}" max="${param.max}" step="${param.step}"
                  value="${param.value}"
                  data-layer-id="${layer.id}" data-action="gen-param" data-param="${key}">
@@ -339,6 +339,17 @@ export class LayerSidebar {
         } else if (layer?.melodicContext?.rules?.[paramKey]) {
           layer.melodicContext.rules[paramKey].locked = !layer.melodicContext.rules[paramKey].locked;
           this._render();
+        }
+      }
+      if (action === 'edit-param' && layerId) {
+        const paramKey = el.dataset.param;
+        const layer = this._scenes.getLayer(layerId);
+        const param = layer?.params?.[paramKey];
+        if (param) {
+          this._bus.emit('param:edit-request', {
+            layerId, paramKey,
+            paramMin: param.min, paramMax: param.max, paramStep: param.step
+          });
         }
       }
     };

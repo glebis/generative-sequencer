@@ -11,6 +11,9 @@ export class RadialRenderer {
     this._stepHistory = new Map(); // layerId → Array of step arrays (newest first)
     this._breatheState = new Map(); // layerId → { deltas: Map<stepPosition, delta>, startTime }
     this._breatheOldSteps = new Map(); // layerId → snapshot of steps before mutation
+    this._editMode = null; // { layerId, paramKey, paramMin, paramMax, paramStep } or null
+    this._hoveredEditDot = null; // step index or null
+    this._draggingEditDot = null; // step index or null
 
     this._bus.on('cycle:complete', ({ layerId }) => {
       if (!this._scene) return;
@@ -50,6 +53,7 @@ export class RadialRenderer {
 
     // Click on canvas to select a layer ring
     this._canvas.addEventListener('click', (e) => {
+      if (this._editMode) return; // don't change selection in edit mode
       const rect = this._canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
@@ -60,6 +64,45 @@ export class RadialRenderer {
       }
     });
 
+    // Escape key exits edit mode
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this._editMode) {
+        this.exitEditMode();
+        this._bus.emit('param:edit-end', {});
+      }
+    });
+
+    // Mouse handlers for edit mode drag
+    this._canvas.addEventListener('mousemove', (e) => {
+      if (!this._editMode) return;
+      const rect = this._canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
+      if (this._draggingEditDot !== null) {
+        this._handleEditDrag(mx, my);
+        return;
+      }
+
+      // Hit test for edit mode dots
+      this._hoveredEditDot = this._hitTestEditDot(mx, my);
+      this._canvas.style.cursor = this._hoveredEditDot !== null ? 'grab' : 'default';
+    });
+
+    this._canvas.addEventListener('mousedown', (e) => {
+      if (!this._editMode || this._hoveredEditDot === null) return;
+      this._draggingEditDot = this._hoveredEditDot;
+      this._canvas.style.cursor = 'grabbing';
+      e.preventDefault();
+    });
+
+    document.addEventListener('mouseup', () => {
+      if (this._draggingEditDot !== null) {
+        this._draggingEditDot = null;
+        this._canvas.style.cursor = this._hoveredEditDot !== null ? 'grab' : 'default';
+      }
+    });
+
     this._shockwave = null; // { startTime, intensity }
     this._bus.on('extinction:triggered', ({ intensity }) => {
       this._shockwave = { startTime: performance.now(), intensity };
@@ -67,6 +110,17 @@ export class RadialRenderer {
 
     this._resize();
     window.addEventListener('resize', () => this._resize());
+  }
+
+  enterEditMode(layerId, paramKey, paramMin, paramMax, paramStep) {
+    this._editMode = { layerId, paramKey, paramMin, paramMax, paramStep };
+  }
+
+  exitEditMode() {
+    this._editMode = null;
+    this._hoveredEditDot = null;
+    this._draggingEditDot = null;
+    this._canvas.style.cursor = 'default';
   }
 
   setSelectedLayer(layerId) {
@@ -132,7 +186,15 @@ export class RadialRenderer {
       const radius = visibleLayers.length === 1
         ? (minRadius + maxRadius) / 2
         : minRadius + i * ringSpacing;
-      this._drawRing(ctx, cx, cy, radius, layer);
+
+      if (this._editMode && this._editMode.layerId === layer.id) {
+        this._drawRingEditMode(ctx, cx, cy, radius, layer);
+      } else {
+        const prevAlpha = ctx.globalAlpha;
+        if (this._editMode) ctx.globalAlpha = 0.3;
+        this._drawRing(ctx, cx, cy, radius, layer);
+        ctx.globalAlpha = prevAlpha;
+      }
     }
 
     // Playhead
@@ -183,6 +245,94 @@ export class RadialRenderer {
     const now = performance.now();
     for (const [key, t] of this._triggeredSteps) {
       if (now - t > 300) this._triggeredSteps.delete(key);
+    }
+  }
+
+  _drawRingEditMode(ctx, cx, cy, baseRadius, layer) {
+    const edit = this._editMode;
+    const steps = layer.params.steps?.value || 16;
+    const color = layer.color || '#ffffff';
+    const radius = baseRadius * 1.2; // zoom
+    const editRange = radius * 0.3; // dots can move ±30% of radius
+
+    // Draw range arcs (min and max bounds)
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - editRange, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + editRange, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Center ring line
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = this._colorWithAlpha(color, 0.2);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Draw dots at radial positions based on param value
+    const generatedSteps = layer._cachedSteps || [];
+    const stepMap = new Map();
+    for (const s of generatedSteps) stepMap.set(s.position, s);
+
+    for (let i = 0; i < steps; i++) {
+      const angle = (i / steps) * Math.PI * 2 - Math.PI / 2;
+      const step = stepMap.get(i);
+
+      // Get the param value for this step
+      let paramValue;
+      if (edit.paramKey === 'note' && step) {
+        paramValue = step.note;
+      } else if (edit.paramKey === 'velocity' && step) {
+        paramValue = step.velocity;
+      } else if (edit.paramKey === 'probability' && step) {
+        paramValue = step.probability;
+      } else {
+        // For generator-level params (same value for all steps)
+        paramValue = layer.params[edit.paramKey]?.value;
+      }
+
+      if (paramValue === undefined) {
+        // Inactive step
+        const x = cx + Math.cos(angle) * radius;
+        const y = cy + Math.sin(angle) * radius;
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fill();
+        continue;
+      }
+
+      // Map param value to radial offset
+      const normalized = (paramValue - edit.paramMin) / Math.max(edit.paramMax - edit.paramMin, 1);
+      const dotRadius = radius - editRange + normalized * editRange * 2;
+
+      const x = cx + Math.cos(angle) * dotRadius;
+      const y = cy + Math.sin(angle) * dotRadius;
+
+      // Draw dot (larger in edit mode)
+      const isHovered = this._hoveredEditDot === i;
+      const dotSize = isHovered ? 10 : 7;
+
+      ctx.beginPath();
+      ctx.arc(x, y, dotSize, 0, Math.PI * 2);
+      ctx.fillStyle = isHovered
+        ? this._colorWithAlpha(color, 0.9)
+        : this._colorWithAlpha(color, 0.6);
+      ctx.fill();
+
+      // Value label on hover
+      if (isHovered) {
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.font = '10px SF Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(Math.round(paramValue), x, y - 14);
+      }
     }
   }
 
@@ -310,6 +460,71 @@ export class RadialRenderer {
     const g = parseInt(hex.slice(3, 5), 16);
     const b = parseInt(hex.slice(5, 7), 16);
     return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  _hitTestEditDot(mx, my) {
+    if (!this._editMode || !this._scene) return null;
+    const layer = this._scene.layers.find(l => l.id === this._editMode.layerId);
+    if (!layer) return null;
+
+    const cx = this._width / 2;
+    const cy = this._height / 2;
+    const steps = layer.params.steps?.value || 16;
+
+    // Get the ring's base radius (same calculation as in _draw)
+    const layers = this._scene.layers.slice(0, 4);
+    const maxRadius = Math.min(cx, cy) * 0.85;
+    const minRadius = maxRadius * 0.25;
+    const ringSpacing = layers.length > 1 ? (maxRadius - minRadius) / (layers.length - 1) : 0;
+    const layerIdx = layers.findIndex(l => l.id === layer.id);
+    const baseRadius = layers.length === 1 ? (minRadius + maxRadius) / 2 : minRadius + layerIdx * ringSpacing;
+    const radius = baseRadius * 1.2;
+
+    for (let i = 0; i < steps; i++) {
+      const angle = (i / steps) * Math.PI * 2 - Math.PI / 2;
+      // Simplified — check proximity to the ring at this angle
+      const x = cx + Math.cos(angle) * radius;
+      const y = cy + Math.sin(angle) * radius;
+      const dist = Math.sqrt((mx - x) ** 2 + (my - y) ** 2);
+      if (dist < 15) return i;
+    }
+    return null;
+  }
+
+  _handleEditDrag(mx, my) {
+    if (!this._editMode || this._draggingEditDot === null || !this._scene) return;
+
+    const layer = this._scene.layers.find(l => l.id === this._editMode.layerId);
+    if (!layer) return;
+
+    const cx = this._width / 2;
+    const cy = this._height / 2;
+    const edit = this._editMode;
+
+    // Calculate distance from center
+    const dist = Math.sqrt((mx - cx) ** 2 + (my - cy) ** 2);
+
+    // Get ring radius
+    const layers = this._scene.layers.slice(0, 4);
+    const maxRadius = Math.min(cx, cy) * 0.85;
+    const minRadius = maxRadius * 0.25;
+    const ringSpacing = layers.length > 1 ? (maxRadius - minRadius) / (layers.length - 1) : 0;
+    const layerIdx = layers.findIndex(l => l.id === layer.id);
+    const baseRadius = layers.length === 1 ? (minRadius + maxRadius) / 2 : minRadius + layerIdx * ringSpacing;
+    const radius = baseRadius * 1.2;
+    const editRange = radius * 0.3;
+
+    // Map distance to param value
+    const normalized = Math.max(0, Math.min(1, (dist - (radius - editRange)) / (editRange * 2)));
+    const value = edit.paramMin + normalized * (edit.paramMax - edit.paramMin);
+    const snapped = Math.round(value / edit.paramStep) * edit.paramStep;
+    const clamped = Math.max(edit.paramMin, Math.min(edit.paramMax, snapped));
+
+    // Apply the value
+    if (layer.params[edit.paramKey]) {
+      layer.params[edit.paramKey] = { ...layer.params[edit.paramKey], value: clamped };
+      this._bus.emit('param:edited', { layerId: layer.id, paramKey: edit.paramKey, value: clamped });
+    }
   }
 
   /** Returns the layer under the given canvas coordinates, or null */
