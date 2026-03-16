@@ -8,6 +8,11 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '3000', 10);
+
+// Sanitize moduleId — strip path separators, allow only alphanumeric + dash + underscore
+function sanitizeModuleId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `gen-${Date.now()}`;
+}
 const isDev = process.env.NODE_ENV !== 'production';
 
 // Load .env file if present (OVERRIDES inherited env, even with empty values)
@@ -151,9 +156,14 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
         const type = isVoice ? 'voice' : 'generator';
         const dir = type === 'voice' ? 'modules/voices' : 'modules/generators';
         const idMatch = fullText.match(/id:\s*['"]([^'"]+)['"]/);
-        const moduleId = idMatch ? idMatch[1] : `gen-${Date.now()}`;
+        const moduleId = sanitizeModuleId(idMatch ? idMatch[1] : `gen-${Date.now()}`);
         const filename = `${moduleId}.js`;
         const filePath = path.join(__dirname, dir, filename);
+        const resolvedPath = path.resolve(filePath);
+        const modulesDir = path.resolve(path.join(__dirname, dir));
+        if (!resolvedPath.startsWith(modulesDir)) {
+          throw new Error('Invalid module path');
+        }
         fs.mkdirSync(path.join(__dirname, dir), { recursive: true });
         fs.writeFileSync(filePath, fullText, 'utf-8');
         result = { moduleId, path: `/${dir}/${filename}`, type };
@@ -358,9 +368,14 @@ async function generateModuleCode(prompt: string, context?: any): Promise<any> {
   const dir = type === 'voice' ? 'modules/voices' : 'modules/generators';
 
   const idMatch = code.match(/id:\s*['"]([^'"]+)['"]/);
-  const moduleId = idMatch ? idMatch[1] : `gen-${Date.now()}`;
+  const moduleId = sanitizeModuleId(idMatch ? idMatch[1] : `gen-${Date.now()}`);
   const filename = `${moduleId}.js`;
   const filePath = path.join(__dirname, dir, filename);
+  const resolvedPath = path.resolve(filePath);
+  const modulesDir = path.resolve(path.join(__dirname, dir));
+  if (!resolvedPath.startsWith(modulesDir)) {
+    throw new Error('Invalid module path');
+  }
 
   fs.mkdirSync(path.join(__dirname, dir), { recursive: true });
   fs.writeFileSync(filePath, code, 'utf-8');
