@@ -136,8 +136,6 @@ export class RadialRenderer {
     }
     ctx.stroke();
 
-    if (layer.muted) return;
-
     const generatedSteps = layer._cachedSteps || [];
     const stepMap = new Map();
     for (const s of generatedSteps) {
@@ -150,32 +148,37 @@ export class RadialRenderer {
       const y = cy + Math.sin(angle) * radius;
 
       const step = stepMap.get(i);
+      const muted = layer.muted;
+
       if (!step) {
         ctx.beginPath();
         ctx.arc(x, y, 1.5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillStyle = muted ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.08)';
         ctx.fill();
         continue;
       }
 
       const baseSize = 3 + (step.velocity / 127) * 5;
-      const alpha = 0.3 + step.probability * 0.7;
+      const alpha = muted
+        ? 0.12  // dimmed but visible
+        : 0.3 + step.probability * 0.7;
 
-      // Glow for recently triggered
-      const trigKey = `${layer.id}-${i}`;
-      const trigTime = this._triggeredSteps.get(trigKey);
+      // Glow for recently triggered (skip if muted)
       let glowScale = 1;
-      if (trigTime) {
-        const elapsed = performance.now() - trigTime;
-        glowScale = 1 + Math.max(0, 1 - elapsed / 300) * 0.8;
+      if (!muted) {
+        const trigKey = `${layer.id}-${i}`;
+        const trigTime = this._triggeredSteps.get(trigKey);
+        if (trigTime) {
+          const elapsed = performance.now() - trigTime;
+          glowScale = 1 + Math.max(0, 1 - elapsed / 300) * 0.8;
 
-        // Glow halo
-        const glowAlpha = 0.2 * (1 - elapsed / 300);
-        if (glowAlpha > 0) {
-          ctx.beginPath();
-          ctx.arc(x, y, baseSize * glowScale * 1.5, 0, Math.PI * 2);
-          ctx.fillStyle = this._colorWithAlpha(color, glowAlpha);
-          ctx.fill();
+          const glowAlpha = 0.2 * (1 - elapsed / 300);
+          if (glowAlpha > 0) {
+            ctx.beginPath();
+            ctx.arc(x, y, baseSize * glowScale * 1.5, 0, Math.PI * 2);
+            ctx.fillStyle = this._colorWithAlpha(color, glowAlpha);
+            ctx.fill();
+          }
         }
       }
 
