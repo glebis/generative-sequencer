@@ -149,7 +149,7 @@ export class LayerSidebar {
           <div class="param-row">
             <label>type</label>
             <select data-layer-id="${layer.id}" data-action="effect-type">
-              ${['none', 'delay'].map(t =>
+              ${['none', 'delay', 'reverb'].map(t =>
                 `<option value="${t}" ${effect.type === t ? 'selected' : ''}>${t}</option>`
               ).join('')}
             </select>
@@ -158,6 +158,10 @@ export class LayerSidebar {
             ${this._renderSlider(layer.id, 'effect-time', 'time', effect.time || 200, 10, 1000, 'ms')}
             ${this._renderSlider(layer.id, 'effect-feedback', 'feedback', Math.round((effect.feedback || 0.3) * 100), 0, 95, '%')}
             ${this._renderSlider(layer.id, 'effect-mix', 'mix', Math.round((effect.mix || 0.2) * 100), 0, 100, '%')}
+          ` : ''}
+          ${effect.type === 'reverb' ? `
+            ${this._renderSlider(layer.id, 'effect-decay', 'decay', Math.round((effect.decay || 1.5) * 10), 1, 50, 's', false, 10)}
+            ${this._renderSlider(layer.id, 'effect-mix', 'mix', Math.round((effect.mix || 0.3) * 100), 0, 100, '%')}
           ` : ''}
         </div>
 
@@ -279,6 +283,7 @@ export class LayerSidebar {
       if (action === 'filter-q') { preset.filter.q = realVal; if (valueSpan) valueSpan.textContent = realVal.toFixed(1); }
       if (action === 'effect-time') { preset.effect.time = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
       if (action === 'effect-feedback') { preset.effect.feedback = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
+      if (action === 'effect-decay') { preset.effect.decay = realVal; if (valueSpan) valueSpan.textContent = realVal.toFixed(1) + 's'; }
       if (action === 'effect-mix') { preset.effect.mix = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
 
       this._bus.emit('voice:param-changed', { layerId, preset });
@@ -301,6 +306,8 @@ export class LayerSidebar {
           preset.effect = { type: 'none' };
         } else if (el.value === 'delay') {
           preset.effect = { type: 'delay', time: 200, feedback: 0.3, mix: 0.2 };
+        } else if (el.value === 'reverb') {
+          preset.effect = { type: 'reverb', decay: 1.5, mix: 0.3 };
         }
         // Re-render to show/hide effect params
         this._render();
