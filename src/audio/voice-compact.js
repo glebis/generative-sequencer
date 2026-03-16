@@ -2,52 +2,126 @@
  * Creates a compact voice -- single oscillator with ADSR envelope,
  * biquad filter, and one optional effect (delay | reverb).
  *
- * Returns: { output: AudioNode, trigger(note, velocity, time), release() }
+ * Returns: { output, trigger, release, dispose, updatePreset, preset }
+ *
+ * updatePreset() live-updates what it can (delay params, mix, ADSR for next notes).
+ * Only recreates the voice if effect type changes.
  */
 export function createCompactVoice(ctx, preset) {
   const output = ctx.createGain();
   output.gain.value = 1.0;
 
-  // Effect chain (connected once, reused across triggers)
-  let effectNode = null;
+  // Store mutable references to effect nodes for live updates
+  let _effectNode = null;
+  let _feedbackGain = null;
+  let _effectGain = null;
+  let _convolverWetGain = null;
+  let _effectType = preset.effect?.type ?? 'none';
 
-  if (preset.effect?.type === 'delay') {
-    const delaySeconds = (preset.effect.time ?? 200) / 1000;
-    effectNode = ctx.createDelay(Math.max(delaySeconds, 1.0));
-    effectNode.delayTime.value = delaySeconds;
-    const feedback = ctx.createGain();
-    feedback.gain.value = preset.effect.feedback ?? 0.3;
-    effectNode.connect(feedback);
-    feedback.connect(effectNode);
+  function _buildEffect() {
+    // Disconnect old effect
+    _disposeEffect();
 
-    const effectGain = ctx.createGain();
-    effectGain.gain.value = preset.effect.mix ?? 0.2;
-    effectNode.connect(effectGain);
-    effectGain.connect(output);
-  } else if (preset.effect?.type === 'reverb') {
-    const decay = preset.effect.decay ?? 1.5;
-    const mix = preset.effect.mix ?? 0.3;
+    if (preset.effect?.type === 'delay') {
+      const delaySeconds = (preset.effect.time ?? 200) / 1000;
+      _effectNode = ctx.createDelay(Math.max(delaySeconds, 2.0)); // 2s max for headroom
+      _effectNode.delayTime.value = delaySeconds;
+      _feedbackGain = ctx.createGain();
+      _feedbackGain.gain.value = preset.effect.feedback ?? 0.3;
+      _effectNode.connect(_feedbackGain);
+      _feedbackGain.connect(_effectNode);
 
-    // Procedurally generated impulse response: stereo noise with exponential decay
-    const length = Math.floor(ctx.sampleRate * decay);
-    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const data = impulse.getChannelData(ch);
-      for (let i = 0; i < length; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.5);
+      _effectGain = ctx.createGain();
+      _effectGain.gain.value = preset.effect.mix ?? 0.2;
+      _effectNode.connect(_effectGain);
+      _effectGain.connect(output);
+    } else if (preset.effect?.type === 'reverb') {
+      const decay = preset.effect.decay ?? 1.5;
+
+      const length = Math.floor(ctx.sampleRate * decay);
+      const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.5);
+        }
       }
+
+      const convolver = ctx.createConvolver();
+      convolver.buffer = impulse;
+
+      _convolverWetGain = ctx.createGain();
+      _convolverWetGain.gain.value = preset.effect.mix ?? 0.3;
+
+      convolver.connect(_convolverWetGain);
+      _convolverWetGain.connect(output);
+
+      _effectNode = convolver;
     }
 
-    const convolver = ctx.createConvolver();
-    convolver.buffer = impulse;
+    _effectType = preset.effect?.type ?? 'none';
+  }
 
-    const wetGain = ctx.createGain();
-    wetGain.gain.value = mix;
+  function _disposeEffect() {
+    if (_effectNode) {
+      try { _effectNode.disconnect(); } catch (_) {}
+      _effectNode = null;
+    }
+    if (_feedbackGain) {
+      try { _feedbackGain.disconnect(); } catch (_) {}
+      _feedbackGain = null;
+    }
+    if (_effectGain) {
+      try { _effectGain.disconnect(); } catch (_) {}
+      _effectGain = null;
+    }
+    if (_convolverWetGain) {
+      try { _convolverWetGain.disconnect(); } catch (_) {}
+      _convolverWetGain = null;
+    }
+  }
 
-    convolver.connect(wetGain);
-    wetGain.connect(output);
+  // Build initial effect
+  _buildEffect();
 
-    effectNode = convolver;
+  /**
+   * Live-update preset params without recreating the voice.
+   * ADSR/filter/oscType changes take effect on the next trigger().
+   * Effect params (delay time, feedback, mix) update immediately via AudioParam.
+   * Effect TYPE change requires rebuilding the effect chain.
+   */
+  function updatePreset(newPreset) {
+    // Update the preset reference (trigger() reads from it)
+    Object.assign(preset, newPreset);
+
+    // Live-update effect params if type hasn't changed
+    const newEffectType = newPreset.effect?.type ?? 'none';
+
+    if (newEffectType !== _effectType) {
+      // Effect type changed — must rebuild
+      _buildEffect();
+      return;
+    }
+
+    if (_effectType === 'delay') {
+      // Smooth transition for delay params
+      const now = ctx.currentTime;
+      if (_effectNode && newPreset.effect) {
+        const newTime = (newPreset.effect.time ?? 200) / 1000;
+        _effectNode.delayTime.linearRampToValueAtTime(newTime, now + 0.05);
+      }
+      if (_feedbackGain && newPreset.effect) {
+        _feedbackGain.gain.linearRampToValueAtTime(newPreset.effect.feedback ?? 0.3, now + 0.05);
+      }
+      if (_effectGain && newPreset.effect) {
+        _effectGain.gain.linearRampToValueAtTime(newPreset.effect.mix ?? 0.2, now + 0.05);
+      }
+    } else if (_effectType === 'reverb') {
+      // Can update mix smoothly; decay requires IR rebuild
+      if (_convolverWetGain && newPreset.effect) {
+        _convolverWetGain.gain.linearRampToValueAtTime(newPreset.effect.mix ?? 0.3, ctx.currentTime + 0.05);
+      }
+    }
   }
 
   function trigger(note, velocity, time) {
@@ -84,28 +158,23 @@ export function createCompactVoice(ctx, preset) {
 
     switch (oscType) {
       case 'noise': {
-        // Create a buffer of random samples
         const bufLen = Math.floor(ctx.sampleRate * (a + d + 0.1 + r + 0.05));
         const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
         const data = noiseBuf.getChannelData(0);
         for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
         osc = ctx.createBufferSource();
         osc.buffer = noiseBuf;
-        // Don't set frequency — noise doesn't have pitch
         break;
       }
       case 'FM': {
-        // Carrier oscillator
         osc = ctx.createOscillator();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, t);
-        // Modulator oscillator
         mod = ctx.createOscillator();
         mod.type = 'sine';
-        mod.frequency.setValueAtTime(freq * 2, t); // 1:2 ratio for metallic character
-        // Modulation depth (index)
+        mod.frequency.setValueAtTime(freq * 2, t);
         modGain = ctx.createGain();
-        modGain.gain.setValueAtTime(freq * 1.5, t); // mod index
+        modGain.gain.setValueAtTime(freq * 1.5, t);
         mod.connect(modGain);
         modGain.connect(osc.frequency);
         mod.start(t);
@@ -125,8 +194,8 @@ export function createCompactVoice(ctx, preset) {
     filter.connect(env);
     env.connect(output);
 
-    if (effectNode) {
-      env.connect(effectNode);
+    if (_effectNode) {
+      env.connect(_effectNode);
     }
 
     osc.start(t);
@@ -142,15 +211,11 @@ export function createCompactVoice(ctx, preset) {
 
   function release() {
     // Compact voice notes self-terminate via ADSR
-    // This is used for scene-switch cleanup
   }
 
   function dispose() {
-    if (effectNode) {
-      try { effectNode.disconnect(); } catch (_) {}
-      effectNode = null;
-    }
+    _disposeEffect();
   }
 
-  return { output, trigger, release, dispose };
+  return { output, trigger, release, dispose, updatePreset, preset };
 }

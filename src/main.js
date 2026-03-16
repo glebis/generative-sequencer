@@ -323,8 +323,15 @@ if (!window.__seqHandlersWired) {
   // Recreate voice when synth params change
   bus.on('voice:param-changed', ({ layerId, preset }) => {
     if (!audioInited) return;
-    const voice = createCompactVoice(synthCore.ctx, preset);
-    synthCore.setVoice(layerId, voice);
+    const existing = synthCore.getVoice(layerId);
+    if (existing?.updatePreset) {
+      // Live-update without interrupting sound
+      existing.updatePreset(preset);
+    } else {
+      // Fallback: recreate voice (e.g., first time or after dispose)
+      const voice = createCompactVoice(synthCore.ctx, preset);
+      synthCore.setVoice(layerId, voice);
+    }
   });
 
   // Sync ring highlight with layer selection
