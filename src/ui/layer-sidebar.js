@@ -263,9 +263,10 @@ export class LayerSidebar {
 
       // Generator params
       if (action === 'gen-param') {
+        if (el.type === 'text') return; // text inputs handled by onchange
         const paramKey = el.dataset.param;
         if (layer.params[paramKey]) {
-          layer.params[paramKey] = { ...layer.params[paramKey], value: el.type === 'text' ? String(el.value) : val };
+          layer.params[paramKey] = { ...layer.params[paramKey], value: val };
           // Regenerate steps
           const gen = this._registry?.getGenerator(layer.generatorId);
           if (gen) layer._cachedSteps = gen.generate(layer.params);
@@ -299,6 +300,21 @@ export class LayerSidebar {
 
     this._container.onchange = (e) => {
       const el = e.target;
+
+      // Text input for pattern (gen-param)
+      if (el.dataset.action === 'gen-param' && el.type === 'text') {
+        const layerId = el.dataset.layerId;
+        const paramKey = el.dataset.param;
+        const layer = this._scenes.getLayer(layerId);
+        if (layer?.params[paramKey]) {
+          layer.params[paramKey] = { ...layer.params[paramKey], value: String(el.value) };
+          const gen = this._registry?.getGenerator(layer.generatorId);
+          if (gen) layer._cachedSteps = gen.generate(layer.params);
+          this._bus.emit('layer:updated', { layer });
+        }
+        return;
+      }
+
       if (el.tagName !== 'SELECT') return;
       const action = el.dataset.action;
       const layerId = el.dataset.layerId;
@@ -323,21 +339,5 @@ export class LayerSidebar {
 
       this._bus.emit('voice:param-changed', { layerId, preset });
     };
-
-    // Text input for pattern
-    this._container.addEventListener('change', (e) => {
-      const el = e.target;
-      if (el.dataset.action === 'gen-param' && el.type === 'text') {
-        const layerId = el.dataset.layerId;
-        const paramKey = el.dataset.param;
-        const layer = this._scenes.getLayer(layerId);
-        if (layer?.params[paramKey]) {
-          layer.params[paramKey] = { ...layer.params[paramKey], value: String(el.value) };
-          const gen = this._registry?.getGenerator(layer.generatorId);
-          if (gen) layer._cachedSteps = gen.generate(layer.params);
-          this._bus.emit('layer:updated', { layer });
-        }
-      }
-    });
   }
 }

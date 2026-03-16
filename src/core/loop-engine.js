@@ -12,6 +12,7 @@ export class LoopEngine {
     this._timerId = null;
     this._bpm = 120;
     this._scene = null;
+    this._startTime = 0;
 
     // Per-layer state: { stepIndex, nextStepTime, cycleCount, currentSteps }
     this._layerState = new Map();
@@ -53,6 +54,7 @@ export class LoopEngine {
   start() {
     if (this._playing) return;
     this._playing = true;
+    this._startTime = this._synth.currentTime;
 
     const now = this._synth.currentTime;
     for (const [layerId, state] of this._layerState) {
@@ -133,7 +135,7 @@ export class LoopEngine {
   _mutateAndRegenerate(layer, state) {
     if (layer.stability < 1) {
       layer.params = mutateParams(layer.params, layer.stability);
-      this._bus.emit('layer:mutated', { layerId: layer.id, params: layer.params });
+      this._bus.emit('layer:mutated', { layerId: layer.id, params: layer.params, layer });
     }
     state.currentSteps = this._generateSteps(layer.id);
     // Update cached steps for renderer
@@ -198,7 +200,7 @@ export class LoopEngine {
       if (s > maxSteps) maxSteps = s;
     }
     const cycleDuration = this._stepDuration(maxSteps) * maxSteps;
-    const elapsed = this._synth.currentTime % cycleDuration;
+    const elapsed = (this._synth.currentTime - this._startTime) % cycleDuration;
     return elapsed / cycleDuration;
   }
 }

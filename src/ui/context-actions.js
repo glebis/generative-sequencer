@@ -121,6 +121,7 @@ export class ContextActions {
   _renderPinned() {
     if (!this._pinnedEl) return;
     this._pinnedEl.innerHTML = '';
+    if (this._rafId) cancelAnimationFrame(this._rafId);
 
     const scene = this._scenes.getActiveScene();
     if (!scene) return;
@@ -152,13 +153,20 @@ export class ContextActions {
         this._pinnedEl.appendChild(btn);
       }
     }
+
+    // Restart position update loop (it stops when no buttons exist)
+    this._updatePinnedPositions();
   }
 
   _updatePinnedPositions() {
     const update = () => {
       if (!this._pinnedEl) return;
+
+      const buttons = this._pinnedEl.querySelectorAll('.pinned-action-btn');
+      if (buttons.length === 0) return; // Stop rAF loop when no pinned actions
+
       const scene = this._scenes.getActiveScene();
-      if (!scene) { requestAnimationFrame(update); return; }
+      if (!scene) { this._rafId = requestAnimationFrame(update); return; }
 
       const canvas = this._renderer._canvas;
       const cx = canvas.clientWidth / 2;
@@ -168,24 +176,36 @@ export class ContextActions {
       const layers = scene.layers.slice(0, 4);
       const ringSpacing = layers.length > 1 ? (maxRadius - minRadius) / (layers.length - 1) : 0;
 
-      const buttons = this._pinnedEl.querySelectorAll('.pinned-action-btn');
+      // Pre-group buttons by layerId to avoid O(n^2)
+      const btnsByLayer = new Map();
       for (const btn of buttons) {
-        const layerIdx = layers.findIndex(l => l.id === btn.dataset.layerId);
-        if (layerIdx === -1) { btn.style.display = 'none'; continue; }
-
-        const radius = layers.length === 1 ? (minRadius + maxRadius) / 2 : minRadius + layerIdx * ringSpacing;
-        // Position to the right of the ring
-        const x = cx + radius + 15;
-        const y = cy - 10 - (Array.from(buttons).filter(b => b.dataset.layerId === btn.dataset.layerId).indexOf(btn)) * 24;
-
-        btn.style.position = 'absolute';
-        btn.style.left = `${x}px`;
-        btn.style.top = `${y}px`;
-        btn.style.display = '';
+        const lid = btn.dataset.layerId;
+        if (!btnsByLayer.has(lid)) btnsByLayer.set(lid, []);
+        btnsByLayer.get(lid).push(btn);
       }
 
-      requestAnimationFrame(update);
+      for (const [lid, layerBtns] of btnsByLayer) {
+        const layerIdx = layers.findIndex(l => l.id === lid);
+        if (layerIdx === -1) {
+          for (const btn of layerBtns) btn.style.display = 'none';
+          continue;
+        }
+
+        const radius = layers.length === 1 ? (minRadius + maxRadius) / 2 : minRadius + layerIdx * ringSpacing;
+        const x = cx + radius + 15;
+
+        for (let i = 0; i < layerBtns.length; i++) {
+          const btn = layerBtns[i];
+          const y = cy - 10 - i * 24;
+          btn.style.position = 'absolute';
+          btn.style.left = `${x}px`;
+          btn.style.top = `${y}px`;
+          btn.style.display = '';
+        }
+      }
+
+      this._rafId = requestAnimationFrame(update);
     };
-    requestAnimationFrame(update);
+    this._rafId = requestAnimationFrame(update);
   }
 }

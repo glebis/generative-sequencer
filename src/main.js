@@ -129,10 +129,12 @@ function addLayerToScene(generatorId, rawParams, colorIndex) {
 // --- Event Wiring ---
 
 let audioInited = false;
+let audioIniting = false;
 async function ensureAudio() {
-  if (audioInited) return;
-  audioInited = true;
+  if (audioInited || audioIniting) return;
+  audioIniting = true;
   await synthCore.init();
+  audioInited = true;
 
   const scene = sceneManager.getActiveScene();
   if (scene) {
@@ -141,6 +143,7 @@ async function ensureAudio() {
       synthCore.setVoice(layer.id, voice);
     }
   }
+  audioIniting = false;
 }
 
 // Keyboard shortcuts
@@ -179,156 +182,160 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-bus.on('transport:play', async () => {
-  await ensureAudio();
-  const scene = sceneManager.getActiveScene();
-  if (!scene) return;
-  loopEngine.setScene(scene);
-  loopEngine.start();
-  renderer.setScene(scene);
-  renderer.start();
-});
+if (!window.__seqHandlersWired) {
+  window.__seqHandlersWired = true;
 
-bus.on('transport:stop-request', () => {
-  loopEngine.stop();
-  renderer.stop();
-});
+  bus.on('transport:play', async () => {
+    await ensureAudio();
+    const scene = sceneManager.getActiveScene();
+    if (!scene) return;
+    loopEngine.setScene(scene);
+    loopEngine.start();
+    renderer.setScene(scene);
+    renderer.start();
+  });
 
-bus.on('layer:added', async ({ layer }) => {
-  if (audioInited) {
-    const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
-    synthCore.setVoice(layer.id, voice);
-  }
-  if (loopEngine.playing) {
-    loopEngine.addLayerState(layer.id);
-  }
-  renderer.setScene(sceneManager.getActiveScene());
-});
+  bus.on('transport:stop-request', () => {
+    loopEngine.stop();
+    renderer.stop();
+  });
 
-bus.on('layer:removed', ({ layer }) => {
-  synthCore.removeVoice(layer.id);
-  loopEngine.removeLayerState(layer.id);
-  renderer.setScene(sceneManager.getActiveScene());
-});
-
-bus.on('scene:switch', ({ next }) => {
-  // Release old voices
-  synthCore.releaseAllVoices();
-
-  // Brief canvas fade on scene switch
-  canvas.classList.add('scene-transition');
-  setTimeout(() => canvas.classList.remove('scene-transition'), 300);
-
-  // Create voices for the new scene
-  if (audioInited) {
-    for (const layer of next.layers) {
+  bus.on('layer:added', async ({ layer }) => {
+    if (audioInited && synthCore.ctx) {
       const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
       synthCore.setVoice(layer.id, voice);
     }
-  }
-
-  if (loopEngine.playing) {
-    // Hot-swap: keep the scheduler running, preserve playhead angle
-    loopEngine.switchScene(next);
-  } else {
-    // Cold swap: just update scene reference
-    loopEngine.setScene(next);
-  }
-  renderer.setScene(next);
-});
-
-bus.on('scene:create-request', () => {
-  const count = sceneManager.getScenes().length;
-  sceneManager.createScene(`Scene ${count + 1}`);
-});
-
-bus.on('scene:duplicate-request', () => {
-  const active = sceneManager.getActiveScene();
-  if (!active) return;
-  const dup = sceneManager.duplicateScene(active.id);
-  if (dup) {
-    // Cache steps for duplicated layers
-    for (const layer of dup.layers) {
-      const gen = registry.getGenerator(layer.generatorId);
-      if (gen) layer._cachedSteps = gen.generate(layer.params);
+    if (loopEngine.playing) {
+      loopEngine.addLayerState(layer.id);
     }
-    sceneManager.setActiveScene(dup.id);
-  }
-});
+    renderer.setScene(sceneManager.getActiveScene());
+  });
 
-bus.on('layer:add-request', () => {
-  const scene = sceneManager.getActiveScene();
-  if (!scene) return;
-  const colorIdx = scene.layers.length;
-  addLayerToScene('euclidean', { steps: 8, pulses: 3, note: 60, velocity: 100 }, colorIdx);
-});
+  bus.on('layer:removed', ({ layer }) => {
+    synthCore.removeVoice(layer.id);
+    loopEngine.removeLayerState(layer.id);
+    renderer.setScene(sceneManager.getActiveScene());
+  });
 
-bus.on('agent:ask-layer', ({ layerId, generatorId, params }) => {
-  palette.showWithContext({ layerId, generatorId, params });
-});
+  bus.on('scene:switch', ({ next }) => {
+    // Release old voices
+    synthCore.releaseAllVoices();
 
-bus.on('agent:result', async ({ prompt, result }) => {
-  if (result.error) {
-    console.error('Agent error:', result.error);
-    return;
-  }
+    // Brief canvas fade on scene switch
+    canvas.classList.add('scene-transition');
+    setTimeout(() => canvas.classList.remove('scene-transition'), 300);
 
-  // Decide: add to current scene or create new scene
-  // "add" / "add a" prefixes → layer in current scene
-  // Everything else → new scene
-  const isAddLayer = /^add\b/i.test(prompt?.trim() || '');
-  const currentScene = sceneManager.getActiveScene();
-
-  if (!isAddLayer || !currentScene) {
-    // Create a new scene titled from the prompt
-    const sceneTitle = prompt
-      ? prompt.replace(/^(add|create|make|generate)\s+(a|an|the)?\s*/i, '').slice(0, 40).trim() || prompt.slice(0, 40)
-      : 'Generated';
-    const bpm = result.scene?.bpm || currentScene?.bpm || 120;
-    const newScene = sceneManager.createScene(sceneTitle, bpm);
-    sceneManager.setActiveScene(newScene.id);
-  }
-
-  const colorIdx = sceneManager.getActiveScene()?.layers.length || 0;
-
-  if (result.moduleId && result.path) {
-    try {
-      const mod = await registry.loadModule(result.path, result.type || 'generator');
-      addLayerToScene(mod.id, {}, colorIdx);
-    } catch (err) {
-      console.error('Failed to load generated module:', err);
-    }
-  } else if (result.generatorId) {
-    const rawParams = {};
-    if (result.params) {
-      for (const [k, v] of Object.entries(result.params)) {
-        rawParams[k] = typeof v === 'object' ? v.value : v;
+    // Create voices for the new scene
+    if (audioInited) {
+      for (const layer of next.layers) {
+        const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+        synthCore.setVoice(layer.id, voice);
       }
     }
-    const layer = addLayerToScene(result.generatorId, rawParams, colorIdx);
-    if (layer && result.voicePreset) {
-      sceneManager.updateLayer(layer.id, {
-        voice: { mode: 'compact', preset: result.voicePreset }
-      });
+
+    if (loopEngine.playing) {
+      // Hot-swap: keep the scheduler running, preserve playhead angle
+      loopEngine.switchScene(next);
+    } else {
+      // Cold swap: just update scene reference
+      loopEngine.setScene(next);
     }
-  }
-});
+    renderer.setScene(next);
+  });
 
-// Recreate voice when synth params change
-bus.on('voice:param-changed', ({ layerId, preset }) => {
-  if (!audioInited) return;
-  const voice = createCompactVoice(synthCore.ctx, preset);
-  synthCore.setVoice(layerId, voice);
-});
+  bus.on('scene:create-request', () => {
+    const count = sceneManager.getScenes().length;
+    sceneManager.createScene(`Scene ${count + 1}`);
+  });
 
-bus.on('layer:mutated', ({ layerId, params }) => {
-  const scene = sceneManager.getActiveScene();
-  if (!scene) return;
-  const layer = scene.layers.find(l => l.id === layerId);
-  if (!layer) return;
-  const gen = registry.getGenerator(layer.generatorId);
-  if (gen) layer._cachedSteps = gen.generate(params);
-});
+  bus.on('scene:duplicate-request', () => {
+    const active = sceneManager.getActiveScene();
+    if (!active) return;
+    const dup = sceneManager.duplicateScene(active.id);
+    if (dup) {
+      // Cache steps for duplicated layers
+      for (const layer of dup.layers) {
+        const gen = registry.getGenerator(layer.generatorId);
+        if (gen) layer._cachedSteps = gen.generate(layer.params);
+      }
+      sceneManager.setActiveScene(dup.id);
+    }
+  });
+
+  bus.on('layer:add-request', () => {
+    const scene = sceneManager.getActiveScene();
+    if (!scene) return;
+    const colorIdx = scene.layers.length;
+    addLayerToScene('euclidean', { steps: 8, pulses: 3, note: 60, velocity: 100 }, colorIdx);
+  });
+
+  bus.on('agent:ask-layer', ({ layerId, generatorId, params }) => {
+    palette.showWithContext({ layerId, generatorId, params });
+  });
+
+  bus.on('agent:result', async ({ prompt, result }) => {
+    if (result.error) {
+      console.error('Agent error:', result.error);
+      return;
+    }
+
+    // Decide: add to current scene or create new scene
+    // "add" / "add a" prefixes → layer in current scene
+    // Everything else → new scene
+    const isAddLayer = /^add\b/i.test(prompt?.trim() || '');
+    const currentScene = sceneManager.getActiveScene();
+
+    if (!isAddLayer || !currentScene) {
+      // Create a new scene titled from the prompt
+      const sceneTitle = prompt
+        ? prompt.replace(/^(add|create|make|generate)\s+(a|an|the)?\s*/i, '').slice(0, 40).trim() || prompt.slice(0, 40)
+        : 'Generated';
+      const bpm = result.scene?.bpm || currentScene?.bpm || 120;
+      const newScene = sceneManager.createScene(sceneTitle, bpm);
+      sceneManager.setActiveScene(newScene.id);
+    }
+
+    const colorIdx = sceneManager.getActiveScene()?.layers.length || 0;
+
+    if (result.moduleId && result.path) {
+      try {
+        const mod = await registry.loadModule(result.path, result.type || 'generator');
+        addLayerToScene(mod.id, {}, colorIdx);
+      } catch (err) {
+        console.error('Failed to load generated module:', err);
+      }
+    } else if (result.generatorId) {
+      const rawParams = {};
+      if (result.params) {
+        for (const [k, v] of Object.entries(result.params)) {
+          rawParams[k] = typeof v === 'object' ? v.value : v;
+        }
+      }
+      const layer = addLayerToScene(result.generatorId, rawParams, colorIdx);
+      if (layer && result.voicePreset) {
+        sceneManager.updateLayer(layer.id, {
+          voice: { mode: 'compact', preset: result.voicePreset }
+        });
+      }
+    }
+  });
+
+  // Recreate voice when synth params change
+  bus.on('voice:param-changed', ({ layerId, preset }) => {
+    if (!audioInited) return;
+    const voice = createCompactVoice(synthCore.ctx, preset);
+    synthCore.setVoice(layerId, voice);
+  });
+
+  bus.on('layer:mutated', ({ layerId, params }) => {
+    const scene = sceneManager.getActiveScene();
+    if (!scene) return;
+    const layer = scene.layers.find(l => l.id === layerId);
+    if (!layer) return;
+    const gen = registry.getGenerator(layer.generatorId);
+    if (gen) layer._cachedSteps = gen.generate(params);
+  });
+}
 
 // --- Persistence ---
 const STORAGE_KEY = 'radial-seq:scenes';

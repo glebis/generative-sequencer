@@ -55,6 +55,7 @@ export class CommandPalette {
 
   hide() {
     this._visible = false;
+    this._input.disabled = false;
     this._container.classList.add('hidden');
     this._layerContext = null;
     this._input.placeholder = 'Describe a pattern or voice...';

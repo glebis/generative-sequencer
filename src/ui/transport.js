@@ -55,7 +55,11 @@ export class Transport {
       input.focus();
       input.select();
 
+      let committed = false;
       const commit = () => {
+        if (committed) return;
+        committed = true;
+        input.removeEventListener('blur', commit);
         const newName = input.value.trim() || scene.name;
         scene.name = newName;
         this._updateSceneTabs();

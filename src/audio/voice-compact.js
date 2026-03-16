@@ -145,5 +145,12 @@ export function createCompactVoice(ctx, preset) {
     // This is used for scene-switch cleanup
   }
 
-  return { output, trigger, release };
+  function dispose() {
+    if (effectNode) {
+      try { effectNode.disconnect(); } catch (_) {}
+      effectNode = null;
+    }
+  }
+
+  return { output, trigger, release, dispose };
 }

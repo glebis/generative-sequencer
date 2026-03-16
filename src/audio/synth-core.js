@@ -39,6 +39,7 @@ export class SynthCore {
   removeVoice(layerId) {
     const existing = this._voices.get(layerId);
     if (existing) {
+      existing.dispose?.();
       try { existing.output.disconnect(); } catch (_) {}
       this._voices.delete(layerId);
     }
