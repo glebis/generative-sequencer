@@ -11,7 +11,7 @@ export class PresetBrowser {
     this._visible = false;
     this._activeTag = null;
     this._searchQuery = '';
-    this._mode = 'browse'; // 'browse' | 'save'
+    this._mode = 'browse'; // 'browse' | 'save' | 'import'
 
     this._el = document.createElement('div');
     this._el.id = 'preset-browser';
@@ -54,7 +54,20 @@ export class PresetBrowser {
       if (action === 'show-browse') { this._mode = 'browse'; this._render(); }
       if (action === 'save-preset') this._savePreset();
       if (action === 'close') this.hide();
-      if (action === 'import-preset') this._showImport();
+      if (action === 'import-preset') { this._mode = 'import'; this._render(); }
+      if (action === 'do-import') {
+        const json = document.getElementById('preset-import-json')?.value;
+        const errorEl = document.getElementById('preset-import-error');
+        if (json) {
+          const result = this._presets.importPreset(json);
+          if (result) {
+            this._mode = 'browse';
+            this._render();
+          } else {
+            if (errorEl) { errorEl.textContent = 'Invalid preset format. Ensure it has "name" and "scene" fields.'; errorEl.style.display = 'block'; }
+          }
+        }
+      }
     });
 
     this._el.addEventListener('input', (e) => {
@@ -86,6 +99,8 @@ export class PresetBrowser {
   _render() {
     if (this._mode === 'save') {
       this._renderSaveMode();
+    } else if (this._mode === 'import') {
+      this._renderImportMode();
     } else {
       this._renderBrowseMode();
     }
@@ -276,15 +291,25 @@ export class PresetBrowser {
     }
   }
 
-  _showImport() {
-    const json = prompt('Paste preset JSON:');
-    if (json) {
-      const result = this._presets.importPreset(json);
-      if (result) {
-        this._render();
-      } else {
-        alert('Invalid preset format');
-      }
-    }
+  _renderImportMode() {
+    this._el.innerHTML = `
+      <div class="preset-panel">
+        <div class="preset-header">
+          <h2>Import Preset</h2>
+          <div class="preset-header-actions">
+            <button class="preset-btn" data-action="show-browse">&larr; Back</button>
+            <button class="preset-btn preset-close" data-action="close">&times;</button>
+          </div>
+        </div>
+        <div class="preset-save-form">
+          <label>Paste preset JSON</label>
+          <textarea id="preset-import-json" class="preset-input" rows="10"
+                    placeholder='{"name": "My Preset", "scene": {...}}'
+                    style="resize:vertical;font-family:inherit;font-size:11px"></textarea>
+          <div id="preset-import-error" style="color:var(--danger,#f66);font-size:11px;margin-top:6px;display:none"></div>
+          <button class="preset-btn preset-btn-primary" data-action="do-import">Import Preset</button>
+        </div>
+      </div>
+    `;
   }
 }
