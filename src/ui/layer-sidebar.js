@@ -226,9 +226,9 @@ export class LayerSidebar {
             </select>
           </div>
           ${this._renderSlider(layer.id, 'melody-octaves', 'range', layer.melodicContext?.octaveRange || 1, 1, 3, 'oct')}
-          ${this._renderSlider(layer.id, 'melody-interval', 'interval', layer.melodicContext?.rules?.maxInterval?.value ?? 4, 1, 7, '')}
-          ${this._renderSlider(layer.id, 'melody-gravity', 'chord grav', Math.round((layer.melodicContext?.rules?.chordGravity?.value ?? 0.5) * 100), 0, 100, '%')}
-          ${this._renderSlider(layer.id, 'melody-bias', 'dir bias', Math.round(((layer.melodicContext?.rules?.directionBias?.value ?? 0) + 1) * 50), 0, 100, '')}
+          ${this._renderSliderWithLock(layer.id, 'melody-interval', 'interval', layer.melodicContext?.rules?.maxInterval?.value ?? 4, 1, 7, '', layer.melodicContext?.rules?.maxInterval)}
+          ${this._renderSliderWithLock(layer.id, 'melody-gravity', 'chord grav', Math.round((layer.melodicContext?.rules?.chordGravity?.value ?? 0.5) * 100), 0, 100, '%', layer.melodicContext?.rules?.chordGravity)}
+          ${this._renderSliderWithLock(layer.id, 'melody-bias', 'dir bias', Math.round(((layer.melodicContext?.rules?.directionBias?.value ?? 0) + 1) * 50), 0, 100, '', layer.melodicContext?.rules?.directionBias)}
         </div>
         ` : ''}
 
@@ -259,6 +259,11 @@ export class LayerSidebar {
                  value="${param.value}"
                  data-layer-id="${layer.id}" data-action="gen-param" data-param="${key}">
           <span class="param-value">${displayVal}</span>
+          ${param.mutatable ? `<span class="param-lock ${param.locked ? 'locked' : ''}"
+            data-action="toggle-lock" data-layer-id="${layer.id}" data-param="${key}"
+            title="${param.locked ? 'Unlock' : 'Lock'} parameter">
+            ${param.locked ? '&#128274;' : '&#128275;'}
+          </span>` : ''}
         </div>
       `;
     }).join('');
@@ -272,6 +277,29 @@ export class LayerSidebar {
         <input type="range" class="param-slider" min="${min}" max="${max}" value="${value}"
                data-layer-id="${layerId}" data-action="${action}" ${log ? 'data-log="true"' : ''} ${divisor > 1 ? `data-divisor="${divisor}"` : ''}>
         <span class="param-value">${displayVal}${unit ? '<small>' + unit + '</small>' : ''}</span>
+      </div>
+    `;
+  }
+
+  _renderSliderWithLock(layerId, action, label, value, min, max, unit, ruleParam) {
+    const displayVal = value;
+    const paramKey = action.replace('melody-', '');
+    // Map action names to rule keys
+    const ruleKeyMap = { 'melody-interval': 'maxInterval', 'melody-gravity': 'chordGravity', 'melody-bias': 'directionBias' };
+    const ruleKey = ruleKeyMap[action] || paramKey;
+    const isMutatable = ruleParam?.mutatable;
+    const isLocked = ruleParam?.locked;
+    return `
+      <div class="param-row">
+        <label>${label}</label>
+        <input type="range" class="param-slider" min="${min}" max="${max}" value="${value}"
+               data-layer-id="${layerId}" data-action="${action}">
+        <span class="param-value">${displayVal}${unit ? '<small>' + unit + '</small>' : ''}</span>
+        ${isMutatable ? `<span class="param-lock ${isLocked ? 'locked' : ''}"
+          data-action="toggle-lock" data-layer-id="${layerId}" data-param="${ruleKey}"
+          title="${isLocked ? 'Unlock' : 'Lock'} parameter">
+          ${isLocked ? '&#128274;' : '&#128275;'}
+        </span>` : ''}
       </div>
     `;
   }
@@ -300,6 +328,18 @@ export class LayerSidebar {
       if (action === 'remove' && layerId) {
         this._bus.emit('layer:remove-request', { layerId });
         this._expandedLayerId = null;
+      }
+      if (action === 'toggle-lock' && layerId) {
+        e.stopPropagation();
+        const layer = this._scenes.getLayer(layerId);
+        const paramKey = el.dataset.param;
+        if (layer?.params[paramKey]) {
+          layer.params[paramKey].locked = !layer.params[paramKey].locked;
+          this._render();
+        } else if (layer?.melodicContext?.rules?.[paramKey]) {
+          layer.melodicContext.rules[paramKey].locked = !layer.melodicContext.rules[paramKey].locked;
+          this._render();
+        }
       }
     };
 

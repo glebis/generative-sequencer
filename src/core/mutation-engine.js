@@ -11,7 +11,7 @@ export function mutateParams(params, stability) {
   const result = {};
 
   for (const [key, param] of Object.entries(params)) {
-    if (!param.mutatable) {
+    if (!param.mutatable || param.locked) {
       result[key] = { ...param };
       continue;
     }
@@ -35,7 +35,7 @@ export function mutateParams(params, stability) {
 export function chaosPerturb(params, intensity = 0.8) {
   const result = {};
   for (const [key, param] of Object.entries(params)) {
-    if (!param.mutatable || typeof param.value === 'undefined') {
+    if (!param.mutatable || param.locked || typeof param.value === 'undefined') {
       result[key] = { ...param };
       continue;
     }

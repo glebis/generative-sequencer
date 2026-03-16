@@ -9,6 +9,8 @@ export class RadialRenderer {
     this._triggeredSteps = new Map(); // `${layerId}-${stepIndex}` -> timestamp
     this._selectedLayerId = null;
     this._stepHistory = new Map(); // layerId → Array of step arrays (newest first)
+    this._breatheState = new Map(); // layerId → { deltas: Map<stepPosition, delta>, startTime }
+    this._breatheOldSteps = new Map(); // layerId → snapshot of steps before mutation
 
     this._bus.on('cycle:complete', ({ layerId }) => {
       if (!this._scene) return;
@@ -19,6 +21,27 @@ export class RadialRenderer {
       const history = this._stepHistory.get(layerId);
       history.unshift([...layer._cachedSteps]); // deep-ish copy (step objects are small)
       if (history.length > 5) history.pop(); // keep max 5 cycles
+
+      // Snapshot steps for breathing animation (before next mutation)
+      this._breatheOldSteps.set(layerId, layer._cachedSteps ? [...layer._cachedSteps] : []);
+    });
+
+    this._bus.on('layer:mutated', ({ layerId, params, layer }) => {
+      if (!layer?._cachedSteps || !this._scene) return;
+      const oldSteps = this._breatheOldSteps?.get(layerId);
+      if (!oldSteps) return;
+
+      const deltas = new Map();
+      const newSteps = layer._cachedSteps;
+      for (const newStep of newSteps) {
+        const oldStep = oldSteps.find(s => s.position === newStep.position);
+        if (oldStep && oldStep.note !== newStep.note) {
+          deltas.set(newStep.position, (newStep.note - oldStep.note) / 24); // normalize to -1..1 ish
+        }
+      }
+      if (deltas.size > 0) {
+        this._breatheState.set(layerId, { deltas, startTime: performance.now() });
+      }
     });
 
     this._bus.on('step:trigger', ({ layerId, stepIndex }) => {
@@ -224,6 +247,26 @@ export class RadialRenderer {
         continue;
       }
 
+      // Breathing offset for mutation animation
+      const breathe = this._breatheState.get(layer.id);
+      let breatheOffset = 0;
+      if (breathe) {
+        const elapsed = performance.now() - breathe.startTime;
+        const totalDuration = 500; // ms
+        if (elapsed < totalDuration) {
+          const delta = breathe.deltas.get(i) || 0;
+          const t = elapsed / totalDuration;
+          const ease = 1 - t * t; // quadratic ease-out
+          breatheOffset = delta * 8 * ease; // max 8px shift
+        } else {
+          this._breatheState.delete(layer.id);
+        }
+      }
+
+      const breatheR = radius + breatheOffset;
+      const bx = cx + Math.cos(angle) * breatheR;
+      const by = cy + Math.sin(angle) * breatheR;
+
       const baseSize = 3 + (step.velocity / 127) * 5;
       const alpha = muted
         ? 0.12  // dimmed but visible
@@ -241,7 +284,7 @@ export class RadialRenderer {
           const glowAlpha = 0.2 * (1 - elapsed / 300);
           if (glowAlpha > 0) {
             ctx.beginPath();
-            ctx.arc(x, y, baseSize * glowScale * 1.5, 0, Math.PI * 2);
+            ctx.arc(bx, by, baseSize * glowScale * 1.5, 0, Math.PI * 2);
             ctx.fillStyle = this._colorWithAlpha(color, glowAlpha);
             ctx.fill();
           }
@@ -249,7 +292,7 @@ export class RadialRenderer {
       }
 
       ctx.beginPath();
-      ctx.arc(x, y, baseSize * glowScale, 0, Math.PI * 2);
+      ctx.arc(bx, by, baseSize * glowScale, 0, Math.PI * 2);
       ctx.fillStyle = this._colorWithAlpha(color, alpha);
       ctx.fill();
     }
