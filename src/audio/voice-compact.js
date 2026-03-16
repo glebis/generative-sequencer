@@ -1,6 +1,6 @@
 /**
  * Creates a compact voice -- single oscillator with ADSR envelope,
- * biquad filter, and one optional effect (delay).
+ * biquad filter, and one optional effect (delay | reverb).
  *
  * Returns: { output: AudioNode, trigger(note, velocity, time), release() }
  */
@@ -24,6 +24,30 @@ export function createCompactVoice(ctx, preset) {
     effectGain.gain.value = preset.effect.mix || 0.2;
     effectNode.connect(effectGain);
     effectGain.connect(output);
+  } else if (preset.effect?.type === 'reverb') {
+    const decay = preset.effect.decay || 1.5;
+    const mix = preset.effect.mix ?? 0.3;
+
+    // Procedurally generated impulse response: stereo noise with exponential decay
+    const length = Math.floor(ctx.sampleRate * decay);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.5);
+      }
+    }
+
+    const convolver = ctx.createConvolver();
+    convolver.buffer = impulse;
+
+    const wetGain = ctx.createGain();
+    wetGain.gain.value = mix;
+
+    convolver.connect(wetGain);
+    wetGain.connect(output);
+
+    effectNode = convolver;
   }
 
   function trigger(note, velocity, time) {
