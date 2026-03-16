@@ -14,7 +14,7 @@ export class Transport {
       <button class="transport-btn" data-action="stop">Stop</button>
       <label style="color:#888;font-size:12px">BPM</label>
       <input class="bpm-input" type="number" value="120" min="20" max="300">
-      <div class="scene-tabs" style="display:flex;gap:4px;margin-left:auto;"></div>
+      <div class="scene-tabs"></div>
       <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
       <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
       <button class="transport-btn" data-action="add-scene" style="font-size:11px">+</button>

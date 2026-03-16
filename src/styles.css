@@ -235,6 +235,16 @@ body {
 }
 .bpm-input:focus { border-color: var(--border-accent); box-shadow: 0 0 0 2px rgba(255,255,255,0.05); }
 
+.scene-tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 400px;
+}
+.scene-tabs::-webkit-scrollbar { display: none; }
+
 .scene-tab {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
@@ -246,6 +256,11 @@ body {
   font-size: 12px;
   transition: color var(--dur-instant), border-color var(--dur-instant), background var(--dur-instant);
   animation: fadeIn var(--dur-fast) var(--ease-out-quart);
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 .scene-tab:hover { border-color: var(--border-accent); color: #bbb; }
 .scene-tab.active { color: var(--text-primary); border-color: var(--border-accent); background: var(--bg-hover); }
