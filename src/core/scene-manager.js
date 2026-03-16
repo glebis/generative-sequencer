@@ -53,6 +53,7 @@ export class SceneManager {
       stability: stability ?? 0.7,
       muted: false,
       color: color || '#ffffff',
+      pinnedActions: [],
     };
     scene.layers.push(layer);
     this._bus.emit('layer:added', { layer, scene });
@@ -98,6 +99,7 @@ export class SceneManager {
         voice: JSON.parse(JSON.stringify(l.voice)),
         muted: l.muted,
         stability: l.stability,
+        pinnedActions: l.pinnedActions ? [...l.pinnedActions] : [],
       })),
     };
     this._scenes.push(scene);
