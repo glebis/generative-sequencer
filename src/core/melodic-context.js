@@ -1,0 +1,102 @@
+import { snapToScale, snapToNearest, scaleDegreeDistance } from './scale-utils.js';
+
+function mulberry32(seed) {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const CONTOUR_PRESETS = {
+  'flat':    (pos, total) => 0.5,
+  'rise':    (pos, total) => pos / Math.max(total - 1, 1),
+  'fall':    (pos, total) => 1 - pos / Math.max(total - 1, 1),
+  'arc':     (pos, total) => Math.sin(Math.PI * pos / Math.max(total - 1, 1)),
+  'valley':  (pos, total) => 1 - Math.sin(Math.PI * pos / Math.max(total - 1, 1)),
+  'zigzag':  (pos, total) => (pos % 2 === 0) ? 0.8 : 0.2,
+  'spiral':  (pos, total) => (Math.sin(4 * Math.PI * pos / Math.max(total - 1, 1)) + 1) / 2,
+  'stairs':  (pos, total) => Math.floor(pos / Math.max(total / 4, 1)) / 3,
+};
+
+export function applyMelodicContext(steps, layer, scaleNotes, chordTones, seed) {
+  const mc = layer.melodicContext;
+  if (!mc?.enabled || scaleNotes.length === 0 || steps.length === 0) return steps;
+
+  const totalSteps = layer.params.steps?.value || 16;
+  const centerNote = layer.params.note?.value ?? 60;
+  const octaves = mc.octaveRange || 1;
+  const lowNote = centerNote - octaves * 6;
+  const highNote = centerNote + octaves * 6;
+  const rangeNotes = scaleNotes.filter(n => n >= lowNote && n <= highNote);
+  if (rangeNotes.length === 0) return steps;
+
+  const contourFn = CONTOUR_PRESETS[mc.contour] || CONTOUR_PRESETS['flat'];
+  const rng = mulberry32(seed);
+  const rules = {
+    maxInterval: mc.rules?.maxInterval?.value ?? 4,
+    directionBias: mc.rules?.directionBias?.value ?? 0,
+    chordGravity: mc.rules?.chordGravity?.value ?? 0.5,
+    repeatChance: mc.rules?.repeatChance?.value ?? 0.1,
+  };
+
+  let prevNote = snapToScale(centerNote, rangeNotes);
+
+  return steps.map(step => {
+    // Contour maps by position over full step count
+    const contourVal = contourFn(step.position, totalSteps);
+    const targetIdx = Math.round(contourVal * (rangeNotes.length - 1));
+    let note = rangeNotes[Math.max(0, Math.min(targetIdx, rangeNotes.length - 1))];
+
+    // Chord gravity
+    if (chordTones.length > 0 && rng() < rules.chordGravity) {
+      note = snapToNearest(note, chordTones);
+    }
+
+    // Max interval in scale degrees
+    const degDist = scaleDegreeDistance(note, prevNote, scaleNotes);
+    if (degDist > rules.maxInterval) {
+      const dir = note > prevNote ? 1 : -1;
+      const prevIdx = rangeNotes.indexOf(snapToScale(prevNote, rangeNotes));
+      if (prevIdx !== -1) {
+        const clampedIdx = Math.max(0, Math.min(rangeNotes.length - 1, prevIdx + dir * rules.maxInterval));
+        note = rangeNotes[clampedIdx];
+      }
+    }
+
+    // Direction bias
+    if (rules.directionBias !== 0 && rng() < Math.abs(rules.directionBias)) {
+      const dir = Math.sign(rules.directionBias);
+      const prevIdx = rangeNotes.indexOf(snapToScale(prevNote, rangeNotes));
+      if (prevIdx !== -1) {
+        const biasIdx = Math.max(0, Math.min(rangeNotes.length - 1, prevIdx + dir));
+        note = rangeNotes[biasIdx];
+      }
+    }
+
+    // Repeat chance
+    if (rng() < rules.repeatChance) {
+      note = prevNote;
+    }
+
+    prevNote = note;
+    return { ...step, note };
+  });
+}
+
+// Default melodic context for new layers
+export function createDefaultMelodicContext() {
+  return {
+    enabled: true,
+    contour: 'arc',
+    octaveRange: 1,
+    rules: {
+      maxInterval:   { value: 4, min: 1, max: 7, step: 1, mutatable: true, drift: 0.1 },
+      directionBias: { value: 0, min: -1, max: 1, step: 0.1, mutatable: true, drift: 0.15 },
+      chordGravity:  { value: 0.5, min: 0, max: 1, step: 0.05, mutatable: true, drift: 0.1 },
+      repeatChance:  { value: 0.1, min: 0, max: 0.5, step: 0.05, mutatable: true, drift: 0.1 },
+    },
+  };
+}
