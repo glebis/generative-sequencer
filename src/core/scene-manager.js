@@ -124,7 +124,17 @@ export class SceneManager {
 
   deserialize(json) {
     const data = JSON.parse(json);
-    this._scenes = data.scenes;
+    this._scenes = data.scenes.map(scene => ({
+      ...scene,
+      scaleContext: scene.scaleContext || { root: 'C', scale: 'minor' },
+      chordProgression: scene.chordProgression || { enabled: false, chords: [], currentIndex: 0, cycleCounter: 0 },
+      layers: scene.layers.map(l => ({
+        ...l,
+        melodicContext: l.melodicContext || null,
+        scaleOverride: l.scaleOverride || null,
+        pinnedActions: l.pinnedActions || [],
+      })),
+    }));
     this._activeId = data.activeId;
   }
 }

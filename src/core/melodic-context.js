@@ -44,7 +44,10 @@ export function applyMelodicContext(steps, layer, scaleNotes, chordTones, seed) 
 
   let prevNote = snapToScale(centerNote, rangeNotes);
 
-  return steps.map(step => {
+  // Sort steps by position so melody contour is applied in sequential order
+  const sortedSteps = [...steps].sort((a, b) => a.position - b.position);
+
+  return sortedSteps.map(step => {
     // Contour maps by position over full step count
     const contourVal = contourFn(step.position, totalSteps);
     const targetIdx = Math.round(contourVal * (rangeNotes.length - 1));

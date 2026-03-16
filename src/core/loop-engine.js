@@ -145,9 +145,12 @@ export class LoopEngine {
   _mutateAndRegenerate(layer, state) {
     if (layer.stability < 1) {
       layer.params = mutateParams(layer.params, layer.stability);
-      // Also mutate melodic rules
+      // Also mutate melodic rules (only if they use the schema format)
       if (layer.melodicContext?.rules) {
-        layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, layer.stability);
+        const firstRule = Object.values(layer.melodicContext.rules)[0];
+        if (firstRule && typeof firstRule === 'object' && 'value' in firstRule) {
+          layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, layer.stability);
+        }
       }
       this._bus.emit('layer:mutated', { layerId: layer.id, params: layer.params, layer });
     }
@@ -219,6 +222,12 @@ export class LoopEngine {
     if (prog.cycleCounter >= (prog.chords[prog.currentIndex]?.duration || 4)) {
       prog.cycleCounter = 0;
       prog.currentIndex = (prog.currentIndex + 1) % prog.chords.length;
+      // Regenerate all layer steps with new chord context
+      for (const [layerId, state] of this._layerState) {
+        state.currentSteps = this._generateSteps(layerId);
+        const layer = this._scene?.layers.find(l => l.id === layerId);
+        if (layer) layer._cachedSteps = state.currentSteps;
+      }
       this._bus.emit('chord:changed', { chord: prog.chords[prog.currentIndex], index: prog.currentIndex });
     }
   }

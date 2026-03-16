@@ -1,4 +1,5 @@
 import { escapeHtml } from '../core/utils.js';
+import { generateLayerSteps } from '../core/step-pipeline.js';
 
 /**
  * Preset browser — modal overlay for discovering, loading, and saving presets.
@@ -223,6 +224,13 @@ export class PresetBrowser {
 
     const scene = this._scenes.createScene(preset.name, preset.scene.bpm);
 
+    if (preset.scene.scaleContext) {
+      scene.scaleContext = { ...preset.scene.scaleContext };
+    }
+    if (preset.scene.chordProgression) {
+      scene.chordProgression = { ...preset.scene.chordProgression, currentIndex: 0, cycleCounter: 0 };
+    }
+
     // Switch to the new scene
     this._scenes.setActiveScene(scene.id);
 
@@ -234,11 +242,12 @@ export class PresetBrowser {
         color: layerData.color,
         voice: JSON.parse(JSON.stringify(layerData.voice)),
         stability: layerData.stability,
+        melodicContext: layerData.melodicContext ? JSON.parse(JSON.stringify(layerData.melodicContext)) : null,
+        scaleOverride: layerData.scaleOverride ? { ...layerData.scaleOverride } : null,
       });
-      // Generate cached steps
+      // Generate cached steps using full pipeline
       if (layer) {
-        const gen = this._registry.getGenerator(layer.generatorId);
-        if (gen) layer._cachedSteps = gen.generate(layer.params);
+        layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
       }
     }
 
@@ -260,12 +269,16 @@ export class PresetBrowser {
     // Serialize scene data (without runtime fields like _cachedSteps)
     const sceneData = {
       bpm: scene.bpm,
+      scaleContext: scene.scaleContext,
+      chordProgression: { ...scene.chordProgression, currentIndex: 0, cycleCounter: 0 },
       layers: scene.layers.map(l => ({
         generatorId: l.generatorId,
         params: JSON.parse(JSON.stringify(l.params)),
         voice: JSON.parse(JSON.stringify(l.voice)),
         color: l.color,
         stability: l.stability,
+        melodicContext: l.melodicContext ? JSON.parse(JSON.stringify(l.melodicContext)) : null,
+        scaleOverride: l.scaleOverride ? { ...l.scaleOverride } : null,
       })),
     };
 

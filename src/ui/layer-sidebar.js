@@ -214,7 +214,7 @@ export class LayerSidebar {
           ` : ''}
         </div>
 
-        ${layer.voice?.mode !== 'sample' ? `
+        ${layer.voice?.mode !== 'sample' && layer.melodicContext ? `
         <div class="param-section">
           <div class="section-label">Melody</div>
           <div class="param-row">
@@ -322,19 +322,43 @@ export class LayerSidebar {
       }
 
       if (action === 'melody-octaves') {
-        if (layer.melodicContext) { layer.melodicContext.octaveRange = val; if (valueSpan) valueSpan.textContent = val + 'oct'; }
+        if (layer.melodicContext) {
+          layer.melodicContext.octaveRange = val;
+          if (valueSpan) valueSpan.textContent = val + 'oct';
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
+          this._bus.emit('layer:updated', { layer });
+        }
         return;
       }
       if (action === 'melody-interval') {
-        if (layer.melodicContext?.rules?.maxInterval) { layer.melodicContext.rules.maxInterval.value = val; if (valueSpan) valueSpan.textContent = val; }
+        if (layer.melodicContext?.rules?.maxInterval) {
+          layer.melodicContext.rules.maxInterval.value = val;
+          if (valueSpan) valueSpan.textContent = val;
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
+          this._bus.emit('layer:updated', { layer });
+        }
         return;
       }
       if (action === 'melody-gravity') {
-        if (layer.melodicContext?.rules?.chordGravity) { layer.melodicContext.rules.chordGravity.value = val / 100; if (valueSpan) valueSpan.textContent = val + '%'; }
+        if (layer.melodicContext?.rules?.chordGravity) {
+          layer.melodicContext.rules.chordGravity.value = val / 100;
+          if (valueSpan) valueSpan.textContent = val + '%';
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
+          this._bus.emit('layer:updated', { layer });
+        }
         return;
       }
       if (action === 'melody-bias') {
-        if (layer.melodicContext?.rules?.directionBias) { layer.melodicContext.rules.directionBias.value = (val - 50) / 50; if (valueSpan) valueSpan.textContent = val; }
+        if (layer.melodicContext?.rules?.directionBias) {
+          layer.melodicContext.rules.directionBias.value = (val - 50) / 50;
+          if (valueSpan) valueSpan.textContent = val;
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
+          this._bus.emit('layer:updated', { layer });
+        }
         return;
       }
 
@@ -408,7 +432,12 @@ export class LayerSidebar {
       if (!layer) return;
 
       if (action === 'melody-contour') {
-        if (layer.melodicContext) layer.melodicContext.contour = el.value;
+        if (layer.melodicContext) {
+          layer.melodicContext.contour = el.value;
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
+          this._bus.emit('layer:updated', { layer });
+        }
         return;
       }
 
