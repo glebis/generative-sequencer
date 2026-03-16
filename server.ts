@@ -132,7 +132,10 @@ async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: s
       ws.send(JSON.stringify({ type: 'complete', requestId, result }));
     }
   } catch (err: any) {
-    ws.send(JSON.stringify({ type: 'error', requestId, error: err.message }));
+    const message = err.name === 'AbortError'
+      ? 'Generation timed out after 30s'
+      : err.message;
+    ws.send(JSON.stringify({ type: 'error', requestId, error: message }));
   }
 }
 
@@ -265,15 +268,22 @@ async function generatePatternConfig(prompt: string, generatorId?: string): Prom
   const client = await getAnthropic();
   if (!client) return generateLocalPattern(prompt);
 
-  const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 1024,
-    system: PATTERN_SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: prompt }],
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
 
-  const text = response.content[0].type === 'text' ? response.content[0].text : '';
-  return JSON.parse(text);
+  try {
+    const response = await client.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 1024,
+      system: PATTERN_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: prompt }],
+    }, { signal: controller.signal });
+
+    const text = response.content[0].type === 'text' ? response.content[0].text : '';
+    return JSON.parse(text);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 const MODULE_SYSTEM_PROMPT = `You are a Web Audio synthesis module generator. Generate a single ES module file.
@@ -294,14 +304,22 @@ async function generateModuleCode(prompt: string, context?: any): Promise<any> {
     return { error: 'No ANTHROPIC_API_KEY set. Code generation requires an API key.' };
   }
 
-  const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 4096,
-    system: MODULE_SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: prompt }],
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
 
-  const code = response.content[0].type === 'text' ? response.content[0].text : '';
+  let code: string;
+  try {
+    const response = await client.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 4096,
+      system: MODULE_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: prompt }],
+    }, { signal: controller.signal });
+
+    code = response.content[0].type === 'text' ? response.content[0].text : '';
+  } finally {
+    clearTimeout(timeout);
+  }
 
   const isVoice = /voice|synth|sound|tone|pad|lead|bass sound/i.test(prompt);
   const type = isVoice ? 'voice' : 'generator';
