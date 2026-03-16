@@ -120,6 +120,29 @@ document.addEventListener('keydown', (e) => {
       bus.emit('transport:play', {});
     }
   }
+
+  // Number keys 1-4: expand layer
+  if (e.key >= '1' && e.key <= '4' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+    const scene = sceneManager.getActiveScene();
+    if (scene) {
+      const idx = parseInt(e.key) - 1;
+      if (scene.layers[idx]) {
+        bus.emit('layer:select', { layerId: scene.layers[idx].id });
+      }
+    }
+  }
+
+  // M key: mute/unmute currently selected layer
+  if (e.key === 'm' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+    const scene = sceneManager.getActiveScene();
+    if (scene && sidebar._expandedLayerId) {
+      const layer = scene.layers.find(l => l.id === sidebar._expandedLayerId);
+      if (layer) {
+        sceneManager.updateLayer(layer.id, { muted: !layer.muted });
+        sidebar._render();
+      }
+    }
+  }
 });
 
 bus.on('transport:play', async () => {

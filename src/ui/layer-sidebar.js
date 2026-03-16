@@ -37,6 +37,11 @@ export class LayerSidebar {
       }
     });
     bus.on('scene:switch', () => { this._expandedLayerId = null; this._render(); });
+
+    bus.on('layer:select', ({ layerId }) => {
+      this._expandedLayerId = this._expandedLayerId === layerId ? null : layerId;
+      this._render();
+    });
   }
 
   _render() {
