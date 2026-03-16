@@ -140,6 +140,37 @@ export class LoopEngine {
     layer._cachedSteps = state.currentSteps;
   }
 
+  /**
+   * Switch to a new scene without stopping the scheduler.
+   * Preserves the clock so the playhead angle is continuous.
+   */
+  switchScene(newScene) {
+    const angle = this.getPlayheadAngle();
+    const now = this._synth.currentTime;
+
+    this._scene = newScene;
+    if (newScene) this._bpm = newScene.bpm;
+
+    // Rebuild layer states aligned to current playhead position
+    this._layerState.clear();
+    if (!newScene) return;
+
+    for (const layer of newScene.layers) {
+      const stepCount = layer.params.steps?.value || 16;
+      const stepIndex = Math.floor(angle * stepCount) % stepCount;
+      const dur = this._stepDuration(stepCount);
+      const steps = this._generateSteps(layer.id);
+      layer._cachedSteps = steps;
+
+      this._layerState.set(layer.id, {
+        stepIndex,
+        nextStepTime: now,
+        cycleCount: 0,
+        currentSteps: steps,
+      });
+    }
+  }
+
   addLayerState(layerId) {
     const now = this._synth.currentTime;
     const steps = this._generateSteps(layerId);

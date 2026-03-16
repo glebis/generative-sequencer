@@ -155,14 +155,14 @@ bus.on('layer:removed', ({ layer }) => {
 });
 
 bus.on('scene:switch', ({ next }) => {
-  const wasPlaying = loopEngine.playing;
-  loopEngine.stop();
+  // Release old voices
   synthCore.releaseAllVoices();
 
   // Brief canvas fade on scene switch
   canvas.classList.add('scene-transition');
   setTimeout(() => canvas.classList.remove('scene-transition'), 300);
 
+  // Create voices for the new scene
   if (audioInited) {
     for (const layer of next.layers) {
       const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
@@ -170,12 +170,14 @@ bus.on('scene:switch', ({ next }) => {
     }
   }
 
-  loopEngine.setScene(next);
-  renderer.setScene(next);
-  if (wasPlaying) {
-    loopEngine.start();
-    renderer.start();
+  if (loopEngine.playing) {
+    // Hot-swap: keep the scheduler running, preserve playhead angle
+    loopEngine.switchScene(next);
+  } else {
+    // Cold swap: just update scene reference
+    loopEngine.setScene(next);
   }
+  renderer.setScene(next);
 });
 
 bus.on('scene:create-request', () => {
