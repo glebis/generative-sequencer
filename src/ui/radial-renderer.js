@@ -8,6 +8,18 @@ export class RadialRenderer {
     this._animId = null;
     this._triggeredSteps = new Map(); // `${layerId}-${stepIndex}` -> timestamp
     this._selectedLayerId = null;
+    this._stepHistory = new Map(); // layerId → Array of step arrays (newest first)
+
+    this._bus.on('cycle:complete', ({ layerId }) => {
+      if (!this._scene) return;
+      const layer = this._scene.layers.find(l => l.id === layerId);
+      if (!layer?._cachedSteps) return;
+
+      if (!this._stepHistory.has(layerId)) this._stepHistory.set(layerId, []);
+      const history = this._stepHistory.get(layerId);
+      history.unshift([...layer._cachedSteps]); // deep-ish copy (step objects are small)
+      if (history.length > 5) history.pop(); // keep max 5 cycles
+    });
 
     this._bus.on('step:trigger', ({ layerId, stepIndex }) => {
       this._triggeredSteps.set(`${layerId}-${stepIndex}`, performance.now());
@@ -35,6 +47,7 @@ export class RadialRenderer {
 
   setScene(scene) {
     this._scene = scene;
+    this._stepHistory.clear();
   }
 
   start() {
@@ -135,6 +148,28 @@ export class RadialRenderer {
       ctx.lineWidth = 1;
     }
     ctx.stroke();
+
+    // Decay trails: ghost dots from previous cycles
+    const history = this._stepHistory.get(layer.id) || [];
+    for (let h = history.length - 1; h >= 0; h--) {
+      const pastSteps = history[h];
+      const ghostAlpha = 0.03 + (0.07 * (history.length - h) / history.length); // 0.03 to 0.10
+      const pastStepMap = new Map();
+      for (const s of pastSteps) pastStepMap.set(s.position, s);
+
+      for (let i = 0; i < steps; i++) {
+        const pastStep = pastStepMap.get(i);
+        if (!pastStep) continue;
+        const angle = (i / steps) * Math.PI * 2 - Math.PI / 2;
+        const x = cx + Math.cos(angle) * radius;
+        const y = cy + Math.sin(angle) * radius;
+        const size = 2 + (pastStep.velocity / 127) * 3; // slightly smaller than active
+        ctx.beginPath();
+        ctx.arc(x, y, size, 0, Math.PI * 2);
+        ctx.fillStyle = this._colorWithAlpha(color, ghostAlpha);
+        ctx.fill();
+      }
+    }
 
     const generatedSteps = layer._cachedSteps || [];
     const stepMap = new Map();
