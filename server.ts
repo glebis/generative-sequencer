@@ -101,7 +101,7 @@ async function main() {
   server.listen(PORT, () => {
     console.log(`Generative Sequencer running at http://localhost:${PORT}`);
     if (apiKey) {
-      console.log(`  API key: ${apiKey.slice(0, 12)}... (AI generation enabled)`);
+      console.log('  API key: configured (AI generation enabled)');
     } else {
       console.log('  No API key — Cmd+K uses local pattern presets');
       console.log('  Add ANTHROPIC_API_KEY=sk-... to .env file to enable AI generation');

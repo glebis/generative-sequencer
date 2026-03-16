@@ -379,6 +379,9 @@ if (!window.__seqPersistenceWired) {
   bus.on('layer:removed', saveState);
   bus.on('layer:updated', saveState);
   bus.on('scene:switch', saveState);
+  bus.on('voice:param-changed', saveState);
+  bus.on('scene:renamed', saveState);
+  bus.on('scene:created', saveState);
 }
 
 const activeScene = sceneManager.getActiveScene();

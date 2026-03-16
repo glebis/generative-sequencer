@@ -30,20 +30,38 @@ export class WSClient {
       }
     };
 
-    this._ws.onclose = () => this._bus.emit('ws:disconnected', {});
-    this._ws.onerror = (err) => this._bus.emit('ws:error', { error: err });
+    this._ws.onclose = () => {
+      this._failPending('WebSocket closed');
+      this._bus.emit('ws:disconnected', {});
+    };
+    this._ws.onerror = (err) => {
+      this._failPending('WebSocket error');
+      this._bus.emit('ws:error', { error: err });
+    };
+  }
+
+  _failPending(reason) {
+    for (const [id, cb] of this._pendingCallbacks) {
+      try { cb.onError(reason); } catch (_) {}
+    }
+    this._pendingCallbacks.clear();
   }
 
   generate(prompt, context, { onStream, onComplete, onError }) {
     const requestId = crypto.randomUUID();
     this._pendingCallbacks.set(requestId, { onStream, onComplete, onError });
 
-    this._ws.send(JSON.stringify({
-      type: 'generate',
-      requestId,
-      prompt,
-      context,
-    }));
+    try {
+      this._ws.send(JSON.stringify({
+        type: 'generate',
+        requestId,
+        prompt,
+        context,
+      }));
+    } catch (err) {
+      this._pendingCallbacks.delete(requestId);
+      onError(err.message || 'WebSocket send failed');
+    }
 
     return requestId;
   }

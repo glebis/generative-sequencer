@@ -42,6 +42,7 @@ export class RadialRenderer {
     const rect = this._canvas.getBoundingClientRect();
     this._canvas.width = rect.width * dpr;
     this._canvas.height = rect.height * dpr;
+    this._ctx.setTransform(1, 0, 0, 1, 0, 0);
     this._ctx.scale(dpr, dpr);
     this._width = rect.width;
     this._height = rect.height;

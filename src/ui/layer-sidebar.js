@@ -265,12 +265,13 @@ export class LayerSidebar {
       if (action === 'gen-param') {
         const paramKey = el.dataset.param;
         if (layer.params[paramKey]) {
-          layer.params[paramKey] = { ...layer.params[paramKey], value: val };
+          layer.params[paramKey] = { ...layer.params[paramKey], value: el.type === 'text' ? String(el.value) : val };
           // Regenerate steps
           const gen = this._registry?.getGenerator(layer.generatorId);
           if (gen) layer._cachedSteps = gen.generate(layer.params);
           const isFloat = layer.params[paramKey].step < 1;
           if (valueSpan) valueSpan.textContent = isFloat ? val.toFixed(2) : val;
+          this._bus.emit('layer:updated', { layer });
         }
         return;
       }
@@ -331,9 +332,10 @@ export class LayerSidebar {
         const paramKey = el.dataset.param;
         const layer = this._scenes.getLayer(layerId);
         if (layer?.params[paramKey]) {
-          layer.params[paramKey] = { ...layer.params[paramKey], value: el.value };
+          layer.params[paramKey] = { ...layer.params[paramKey], value: String(el.value) };
           const gen = this._registry?.getGenerator(layer.generatorId);
           if (gen) layer._cachedSteps = gen.generate(layer.params);
+          this._bus.emit('layer:updated', { layer });
         }
       }
     });

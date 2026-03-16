@@ -12,20 +12,20 @@ export function createCompactVoice(ctx, preset) {
   let effectNode = null;
 
   if (preset.effect?.type === 'delay') {
-    const delaySeconds = (preset.effect.time || 200) / 1000;
+    const delaySeconds = (preset.effect.time ?? 200) / 1000;
     effectNode = ctx.createDelay(Math.max(delaySeconds, 1.0));
     effectNode.delayTime.value = delaySeconds;
     const feedback = ctx.createGain();
-    feedback.gain.value = preset.effect.feedback || 0.3;
+    feedback.gain.value = preset.effect.feedback ?? 0.3;
     effectNode.connect(feedback);
     feedback.connect(effectNode);
 
     const effectGain = ctx.createGain();
-    effectGain.gain.value = preset.effect.mix || 0.2;
+    effectGain.gain.value = preset.effect.mix ?? 0.2;
     effectNode.connect(effectGain);
     effectGain.connect(output);
   } else if (preset.effect?.type === 'reverb') {
-    const decay = preset.effect.decay || 1.5;
+    const decay = preset.effect.decay ?? 1.5;
     const mix = preset.effect.mix ?? 0.3;
 
     // Procedurally generated impulse response: stereo noise with exponential decay
@@ -57,10 +57,10 @@ export function createCompactVoice(ctx, preset) {
 
     // ADSR envelope
     const env = ctx.createGain();
-    const a = (preset.adsr?.a || 5) / 1000;
-    const d = (preset.adsr?.d || 120) / 1000;
+    const a = (preset.adsr?.a ?? 5) / 1000;
+    const d = (preset.adsr?.d ?? 120) / 1000;
     const s = preset.adsr?.s ?? 0.4;
-    const r = (preset.adsr?.r || 200) / 1000;
+    const r = (preset.adsr?.r ?? 200) / 1000;
 
     env.gain.setValueAtTime(0, t);
     env.gain.linearRampToValueAtTime(amp, t + a);
@@ -70,9 +70,9 @@ export function createCompactVoice(ctx, preset) {
 
     // Filter
     const filter = ctx.createBiquadFilter();
-    filter.type = preset.filter?.type || 'lowpass';
-    filter.frequency.setValueAtTime(preset.filter?.freq || 800, t);
-    filter.Q.setValueAtTime(preset.filter?.q || 2.0, t);
+    filter.type = preset.filter?.type ?? 'lowpass';
+    filter.frequency.setValueAtTime(preset.filter?.freq ?? 800, t);
+    filter.Q.setValueAtTime(preset.filter?.q ?? 2.0, t);
 
     const stopTime = t + a + d + 0.1 + r + 0.05;
     const oscType = preset.oscType || 'triangle';
