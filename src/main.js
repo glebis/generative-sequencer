@@ -4,6 +4,8 @@ import { LoopEngine } from './core/loop-engine.js';
 import { ModuleRegistry } from './core/module-registry.js';
 import { SynthCore } from './audio/synth-core.js';
 import { createCompactVoice } from './audio/voice-compact.js';
+import { SampleLibrary } from './audio/sample-library.js';
+import { createSampleVoice } from './audio/voice-sample.js';
 import { RadialRenderer } from './ui/radial-renderer.js';
 import { Transport } from './ui/transport.js';
 import { LayerSidebar } from './ui/layer-sidebar.js';
@@ -21,13 +23,14 @@ if (!window.__seq) {
     sceneManager: new SceneManager(bus),
     registry: new ModuleRegistry(bus),
     synthCore: new SynthCore(),
+    sampleLibrary: new SampleLibrary(),
   };
   window.__seq.loopEngine = new LoopEngine(bus, window.__seq.synthCore, window.__seq.registry);
   window.__seq.presetManager = new PresetManager(bus);
   window.__seq.presetManager.registerBuiltIn(builtInPresets);
 }
 
-const { sceneManager, registry, synthCore, loopEngine, presetManager } = window.__seq;
+const { sceneManager, registry, synthCore, loopEngine, presetManager, sampleLibrary } = window.__seq;
 
 const canvas = document.getElementById('radial-canvas');
 const renderer = new RadialRenderer(canvas, bus, loopEngine);
@@ -128,18 +131,28 @@ function addLayerToScene(generatorId, rawParams, colorIndex) {
 
 // --- Event Wiring ---
 
+function createVoiceForLayer(ctx, layer) {
+  if (layer.voice?.mode === 'sample') {
+    const buffer = sampleLibrary.get(layer.voice.preset.sampleId);
+    return createSampleVoice(ctx, layer.voice.preset, buffer);
+  }
+  return createCompactVoice(ctx, layer.voice.preset);
+}
+
 let audioInited = false;
 let audioIniting = false;
 async function ensureAudio() {
   if (audioInited || audioIniting) return;
   audioIniting = true;
   await synthCore.init();
+  sampleLibrary.generateBuiltIns(synthCore.ctx);
+  sidebar.setSampleList(sampleLibrary.list());
   audioInited = true;
 
   const scene = sceneManager.getActiveScene();
   if (scene) {
     for (const layer of scene.layers) {
-      const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+      const voice = createVoiceForLayer(synthCore.ctx, layer);
       synthCore.setVoice(layer.id, voice);
     }
   }
@@ -202,7 +215,7 @@ if (!window.__seqHandlersWired) {
 
   bus.on('layer:added', async ({ layer }) => {
     if (audioInited && synthCore.ctx) {
-      const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+      const voice = createVoiceForLayer(synthCore.ctx, layer);
       synthCore.setVoice(layer.id, voice);
     }
     if (loopEngine.playing) {
@@ -228,7 +241,7 @@ if (!window.__seqHandlersWired) {
     // Create voices for the new scene
     if (audioInited) {
       for (const layer of next.layers) {
-        const voice = createCompactVoice(synthCore.ctx, layer.voice.preset);
+        const voice = createVoiceForLayer(synthCore.ctx, layer);
         synthCore.setVoice(layer.id, voice);
       }
     }
@@ -323,13 +336,19 @@ if (!window.__seqHandlersWired) {
   // Recreate voice when synth params change
   bus.on('voice:param-changed', ({ layerId, preset }) => {
     if (!audioInited) return;
+    const layer = sceneManager.getLayer(layerId);
     const existing = synthCore.getVoice(layerId);
     if (existing?.updatePreset) {
       // Live-update without interrupting sound
       existing.updatePreset(preset);
+      // Update sample buffer if sample changed
+      if (layer?.voice?.mode === 'sample' && existing.setBuffer) {
+        const buffer = sampleLibrary.get(preset.sampleId);
+        existing.setBuffer(buffer);
+      }
     } else {
       // Fallback: recreate voice (e.g., first time or after dispose)
-      const voice = createCompactVoice(synthCore.ctx, preset);
+      const voice = layer ? createVoiceForLayer(synthCore.ctx, layer) : createCompactVoice(synthCore.ctx, preset);
       synthCore.setVoice(layerId, voice);
     }
   });

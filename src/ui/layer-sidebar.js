@@ -7,6 +7,7 @@ export class LayerSidebar {
     this._scenes = sceneManager;
     this._registry = registry;
     this._expandedLayerId = null;
+    this._sampleList = [];
 
     this._render();
 
@@ -44,6 +45,10 @@ export class LayerSidebar {
       this._expandedLayerId = this._expandedLayerId === layerId ? null : layerId;
       this._render();
     });
+  }
+
+  setSampleList(list) {
+    this._sampleList = list;
   }
 
   _render() {
@@ -113,6 +118,40 @@ export class LayerSidebar {
           ${this._renderGeneratorParams(layer, gen)}
         </div>
 
+        <!-- Voice Mode -->
+        <div class="param-section">
+          <div class="section-label">Voice Mode</div>
+          <div class="param-row">
+            <label>mode</label>
+            <select data-layer-id="${layer.id}" data-action="voice-mode">
+              <option value="compact" ${layer.voice?.mode !== 'sample' ? 'selected' : ''}>Synth</option>
+              <option value="sample" ${layer.voice?.mode === 'sample' ? 'selected' : ''}>Sample</option>
+            </select>
+          </div>
+        </div>
+
+        ${layer.voice?.mode === 'sample' ? `
+        <!-- Sample -->
+        <div class="param-section">
+          <div class="section-label">Sample</div>
+          <div class="param-row">
+            <label>sample</label>
+            <select data-layer-id="${layer.id}" data-action="sample-select">
+              ${(this._sampleList || []).map(id =>
+                `<option value="${id}" ${preset.sampleId === id ? 'selected' : ''}>${id}</option>`
+              ).join('')}
+            </select>
+          </div>
+          ${this._renderSlider(layer.id, 'sample-root', 'root', preset.rootNote ?? 60, 0, 127, '')}
+          <div class="param-row">
+            <label>loop</label>
+            <select data-layer-id="${layer.id}" data-action="sample-loop-mode">
+              <option value="oneshot" ${preset.loopMode !== 'loop' ? 'selected' : ''}>one-shot</option>
+              <option value="loop" ${preset.loopMode === 'loop' ? 'selected' : ''}>loop</option>
+            </select>
+          </div>
+        </div>
+        ` : `
         <!-- Voice -->
         <div class="param-section">
           <div class="section-label">Voice</div>
@@ -125,6 +164,7 @@ export class LayerSidebar {
             </select>
           </div>
         </div>
+        `}
 
         <!-- ADSR -->
         <div class="param-section">
@@ -284,6 +324,15 @@ export class LayerSidebar {
       const divisor = parseFloat(el.dataset.divisor) || 1;
       const realVal = divisor > 1 ? val / divisor : val;
 
+      if (action === 'sample-root') {
+        if (preset.rootNote !== undefined || layer.voice?.mode === 'sample') {
+          preset.rootNote = val;
+          if (valueSpan) valueSpan.textContent = val;
+          this._bus.emit('voice:param-changed', { layerId, preset });
+        }
+        return;
+      }
+
       if (action === 'adsr-a') { preset.adsr.a = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
       if (action === 'adsr-d') { preset.adsr.d = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
       if (action === 'adsr-s') { preset.adsr.s = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
@@ -319,7 +368,36 @@ export class LayerSidebar {
       const action = el.dataset.action;
       const layerId = el.dataset.layerId;
       const layer = this._scenes.getLayer(layerId);
-      if (!layer?.voice?.preset) return;
+      if (!layer) return;
+
+      if (action === 'voice-mode') {
+        if (el.value === 'sample') {
+          layer.voice = { mode: 'sample', preset: { sampleId: 'kick', rootNote: 60, loopMode: 'oneshot', adsr: { a: 0, d: 50, s: 1, r: 50 }, filter: { type: 'lowpass', freq: 20000, q: 1 }, effect: { type: 'none' } } };
+        } else {
+          layer.voice = { mode: 'compact', preset: { oscType: 'triangle', adsr: { a: 5, d: 120, s: 0.3, r: 200 }, filter: { type: 'lowpass', freq: 1200, q: 2 }, effect: { type: 'none' } } };
+        }
+        this._bus.emit('voice:param-changed', { layerId, preset: layer.voice.preset });
+        this._render();
+        return;
+      }
+
+      if (action === 'sample-select') {
+        if (layer.voice?.preset) {
+          layer.voice.preset.sampleId = el.value;
+          this._bus.emit('voice:param-changed', { layerId, preset: layer.voice.preset });
+        }
+        return;
+      }
+
+      if (action === 'sample-loop-mode') {
+        if (layer.voice?.preset) {
+          layer.voice.preset.loopMode = el.value;
+          this._bus.emit('voice:param-changed', { layerId, preset: layer.voice.preset });
+        }
+        return;
+      }
+
+      if (!layer.voice?.preset) return;
 
       const preset = layer.voice.preset;
 
