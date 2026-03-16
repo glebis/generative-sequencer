@@ -16,6 +16,9 @@ import { PresetManager } from './core/preset-manager.js';
 import { PresetBrowser } from './ui/preset-browser.js';
 import { Toast } from './ui/toast.js';
 import { builtInPresets } from './presets/built-in.js';
+import { generateLayerSteps } from './core/step-pipeline.js';
+import { parseChordString } from './core/chord-utils.js';
+import { createDefaultMelodicContext } from './core/melodic-context.js';
 
 // --- Init (HMR-safe: persist core state on window) ---
 if (!window.__seq) {
@@ -69,10 +72,11 @@ bus.on('layer:remove-request', ({ layerId }) => {
       color: layerData.color,
       voice: layerData.voice,
       stability: layerData.stability,
+      melodicContext: layerData.melodicContext,
+      scaleOverride: layerData.scaleOverride,
     });
     if (restored) {
-      const gen = registry.getGenerator(restored.generatorId);
-      if (gen) restored._cachedSteps = gen.generate(restored.params);
+      restored._cachedSteps = generateLayerSteps(restored, sceneManager.getActiveScene(), registry, Date.now());
     }
   });
 });
@@ -120,11 +124,12 @@ function addLayerToScene(generatorId, rawParams, colorIndex) {
         effect: { type: 'delay', time: 150, feedback: 0.2, mix: 0.15 },
       },
     },
+    melodicContext: createDefaultMelodicContext(),
   });
 
   // Cache generated steps for renderer (loop engine uses registry directly)
   if (layer) {
-    layer._cachedSteps = gen.generate(layer.params);
+    layer._cachedSteps = generateLayerSteps(layer, sceneManager.getActiveScene(), registry, Date.now());
   }
   return layer;
 }
@@ -268,8 +273,7 @@ if (!window.__seqHandlersWired) {
     if (dup) {
       // Cache steps for duplicated layers
       for (const layer of dup.layers) {
-        const gen = registry.getGenerator(layer.generatorId);
-        if (gen) layer._cachedSteps = gen.generate(layer.params);
+        layer._cachedSteps = generateLayerSteps(layer, dup, registry, Date.now());
       }
       sceneManager.setActiveScene(dup.id);
     }
@@ -359,18 +363,27 @@ if (!window.__seqHandlersWired) {
     }
   });
 
+  bus.on('chords:changed', ({ input }) => {
+    const scene = sceneManager.getActiveScene();
+    if (!scene) return;
+    const chords = parseChordString(input);
+    scene.chordProgression.chords = chords;
+    scene.chordProgression.enabled = chords.length > 0;
+    scene.chordProgression.currentIndex = 0;
+    scene.chordProgression.cycleCounter = 0;
+  });
+
   // Sync ring highlight with layer selection
   bus.on('layer:select', ({ layerId }) => {
     renderer.setSelectedLayer(layerId);
   });
 
-  bus.on('layer:mutated', ({ layerId, params }) => {
+  bus.on('layer:mutated', ({ layerId }) => {
     const scene = sceneManager.getActiveScene();
     if (!scene) return;
     const layer = scene.layers.find(l => l.id === layerId);
     if (!layer) return;
-    const gen = registry.getGenerator(layer.generatorId);
-    if (gen) layer._cachedSteps = gen.generate(params);
+    layer._cachedSteps = generateLayerSteps(layer, scene, registry, Date.now());
   });
 }
 
@@ -398,8 +411,7 @@ function loadState() {
     sceneManager.deserialize(saved);
     for (const scene of sceneManager.getScenes()) {
       for (const layer of scene.layers) {
-        const gen = registry.getGenerator(layer.generatorId);
-        if (gen) layer._cachedSteps = gen.generate(layer.params);
+        layer._cachedSteps = generateLayerSteps(layer, scene, registry, Date.now());
       }
     }
     return true;

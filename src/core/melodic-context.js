@@ -12,13 +12,13 @@ function mulberry32(seed) {
 
 export const CONTOUR_PRESETS = {
   'flat':    (pos, total) => 0.5,
-  'rise':    (pos, total) => pos / Math.max(total - 1, 1),
-  'fall':    (pos, total) => 1 - pos / Math.max(total - 1, 1),
-  'arc':     (pos, total) => Math.sin(Math.PI * pos / Math.max(total - 1, 1)),
-  'valley':  (pos, total) => 1 - Math.sin(Math.PI * pos / Math.max(total - 1, 1)),
-  'zigzag':  (pos, total) => (pos % 2 === 0) ? 0.8 : 0.2,
-  'spiral':  (pos, total) => (Math.sin(4 * Math.PI * pos / Math.max(total - 1, 1)) + 1) / 2,
-  'stairs':  (pos, total) => Math.floor(pos / Math.max(total / 4, 1)) / 3,
+  'rise':    (pos, total) => total <= 1 ? 0.5 : pos / (total - 1),
+  'fall':    (pos, total) => total <= 1 ? 0.5 : 1 - pos / (total - 1),
+  'arc':     (pos, total) => total <= 1 ? 0.5 : Math.sin(Math.PI * pos / (total - 1)),
+  'valley':  (pos, total) => total <= 1 ? 0.5 : 1 - Math.sin(Math.PI * pos / (total - 1)),
+  'zigzag':  (pos, total) => total <= 1 ? 0.5 : (pos % 2 === 0) ? 0.8 : 0.2,
+  'spiral':  (pos, total) => total <= 1 ? 0.5 : (Math.sin(4 * Math.PI * pos / (total - 1)) + 1) / 2,
+  'stairs':  (pos, total) => total <= 1 ? 0.5 : Math.floor(pos / Math.max(total / 4, 1)) / 3,
 };
 
 export function applyMelodicContext(steps, layer, scaleNotes, chordTones, seed) {
@@ -66,13 +66,13 @@ export function applyMelodicContext(steps, layer, scaleNotes, chordTones, seed) 
       }
     }
 
-    // Direction bias
+    // Direction bias — nudge toward ascending/descending from contour target
     if (rules.directionBias !== 0 && rng() < Math.abs(rules.directionBias)) {
       const dir = Math.sign(rules.directionBias);
-      const prevIdx = rangeNotes.indexOf(snapToScale(prevNote, rangeNotes));
-      if (prevIdx !== -1) {
-        const biasIdx = Math.max(0, Math.min(rangeNotes.length - 1, prevIdx + dir));
-        note = rangeNotes[biasIdx];
+      const noteIdx = rangeNotes.indexOf(snapToScale(note, rangeNotes));
+      if (noteIdx !== -1) {
+        const nudgedIdx = Math.max(0, Math.min(rangeNotes.length - 1, noteIdx + dir));
+        note = rangeNotes[nudgedIdx];
       }
     }
 

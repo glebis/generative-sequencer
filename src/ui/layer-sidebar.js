@@ -1,4 +1,5 @@
 import { escapeHtml } from '../core/utils.js';
+import { generateLayerSteps } from '../core/step-pipeline.js';
 
 export class LayerSidebar {
   constructor(container, bus, sceneManager, registry) {
@@ -213,6 +214,24 @@ export class LayerSidebar {
           ` : ''}
         </div>
 
+        ${layer.voice?.mode !== 'sample' ? `
+        <div class="param-section">
+          <div class="section-label">Melody</div>
+          <div class="param-row">
+            <label>contour</label>
+            <select data-layer-id="${layer.id}" data-action="melody-contour">
+              ${['flat','rise','fall','arc','valley','zigzag','spiral','stairs'].map(c =>
+                `<option value="${c}" ${(layer.melodicContext?.contour || 'flat') === c ? 'selected' : ''}>${c}</option>`
+              ).join('')}
+            </select>
+          </div>
+          ${this._renderSlider(layer.id, 'melody-octaves', 'range', layer.melodicContext?.octaveRange || 1, 1, 3, 'oct')}
+          ${this._renderSlider(layer.id, 'melody-interval', 'interval', layer.melodicContext?.rules?.maxInterval?.value ?? 4, 1, 7, '')}
+          ${this._renderSlider(layer.id, 'melody-gravity', 'chord grav', Math.round((layer.melodicContext?.rules?.chordGravity?.value ?? 0.5) * 100), 0, 100, '%')}
+          ${this._renderSlider(layer.id, 'melody-bias', 'dir bias', Math.round(((layer.melodicContext?.rules?.directionBias?.value ?? 0) + 1) * 50), 0, 100, '')}
+        </div>
+        ` : ''}
+
         <button class="transport-btn sidebar-delete-btn" data-action="remove" data-layer-id="${layer.id}">Remove Layer</button>
       </div>
     `;
@@ -302,6 +321,23 @@ export class LayerSidebar {
         return;
       }
 
+      if (action === 'melody-octaves') {
+        if (layer.melodicContext) { layer.melodicContext.octaveRange = val; if (valueSpan) valueSpan.textContent = val + 'oct'; }
+        return;
+      }
+      if (action === 'melody-interval') {
+        if (layer.melodicContext?.rules?.maxInterval) { layer.melodicContext.rules.maxInterval.value = val; if (valueSpan) valueSpan.textContent = val; }
+        return;
+      }
+      if (action === 'melody-gravity') {
+        if (layer.melodicContext?.rules?.chordGravity) { layer.melodicContext.rules.chordGravity.value = val / 100; if (valueSpan) valueSpan.textContent = val + '%'; }
+        return;
+      }
+      if (action === 'melody-bias') {
+        if (layer.melodicContext?.rules?.directionBias) { layer.melodicContext.rules.directionBias.value = (val - 50) / 50; if (valueSpan) valueSpan.textContent = val; }
+        return;
+      }
+
       // Generator params
       if (action === 'gen-param') {
         if (el.type === 'text') return; // text inputs handled by onchange
@@ -309,8 +345,8 @@ export class LayerSidebar {
         if (layer.params[paramKey]) {
           layer.params[paramKey] = { ...layer.params[paramKey], value: val };
           // Regenerate steps
-          const gen = this._registry?.getGenerator(layer.generatorId);
-          if (gen) layer._cachedSteps = gen.generate(layer.params);
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
           const isFloat = layer.params[paramKey].step < 1;
           if (valueSpan) valueSpan.textContent = isFloat ? val.toFixed(2) : val;
           this._bus.emit('layer:updated', { layer });
@@ -358,8 +394,8 @@ export class LayerSidebar {
         const layer = this._scenes.getLayer(layerId);
         if (layer?.params[paramKey]) {
           layer.params[paramKey] = { ...layer.params[paramKey], value: String(el.value) };
-          const gen = this._registry?.getGenerator(layer.generatorId);
-          if (gen) layer._cachedSteps = gen.generate(layer.params);
+          const scene = this._scenes.getActiveScene();
+          layer._cachedSteps = generateLayerSteps(layer, scene, this._registry, Date.now());
           this._bus.emit('layer:updated', { layer });
         }
         return;
@@ -370,6 +406,11 @@ export class LayerSidebar {
       const layerId = el.dataset.layerId;
       const layer = this._scenes.getLayer(layerId);
       if (!layer) return;
+
+      if (action === 'melody-contour') {
+        if (layer.melodicContext) layer.melodicContext.contour = el.value;
+        return;
+      }
 
       if (action === 'voice-mode') {
         if (el.value === 'sample') {

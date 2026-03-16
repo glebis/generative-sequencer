@@ -16,6 +16,18 @@ export class Transport {
       <button class="transport-btn" data-action="stop">Stop</button>
       <label style="color:#888;font-size:12px">BPM</label>
       <input class="bpm-input" type="number" value="120" min="20" max="300">
+      <label style="color:var(--text-muted,#888);font-size:11px">Key</label>
+      <select class="bpm-input" style="width:auto" data-action="scale-root">
+        ${['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].map(n =>
+          `<option value="${n}">${n}</option>`
+        ).join('')}
+      </select>
+      <select class="bpm-input" style="width:auto" data-action="scale-type">
+        ${['minor','major','dorian','pentatonic','minor-pentatonic','mixolydian','whole-tone','harmonic-minor','phrygian','chromatic'].map(s =>
+          `<option value="${s}">${s}</option>`
+        ).join('')}
+      </select>
+      <input class="bpm-input" style="width:120px" type="text" placeholder="Chords: Am F C G" data-action="chord-input">
       <div class="scene-tabs"></div>
       <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
       <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
@@ -73,13 +85,30 @@ export class Transport {
       });
     });
 
-    const bpmInput = this._container.querySelector('.bpm-input');
+    const bpmInput = this._container.querySelector('.bpm-input[type="number"]');
     bpmInput.addEventListener('change', (e) => {
       const bpm = parseInt(e.target.value, 10);
       if (!isNaN(bpm)) {
         this._loop.setBpm(bpm);
         const scene = this._scenes.getActiveScene();
         if (scene) scene.bpm = bpm;
+      }
+    });
+
+    this._container.addEventListener('change', (e) => {
+      const action = e.target.dataset.action;
+      const scene = this._scenes.getActiveScene();
+      if (!scene) return;
+      if (action === 'scale-root') {
+        scene.scaleContext.root = e.target.value;
+        this._bus.emit('scale:changed', { scaleContext: scene.scaleContext });
+      }
+      if (action === 'scale-type') {
+        scene.scaleContext.scale = e.target.value;
+        this._bus.emit('scale:changed', { scaleContext: scene.scaleContext });
+      }
+      if (action === 'chord-input') {
+        this._bus.emit('chords:changed', { input: e.target.value });
       }
     });
 
@@ -92,7 +121,15 @@ export class Transport {
     this._bus.on('scene:switch', () => {
       this._updateSceneTabs();
       const scene = this._scenes.getActiveScene();
-      if (scene) bpmInput.value = scene.bpm;
+      if (scene) {
+        bpmInput.value = scene.bpm;
+        const rootSel = this._container.querySelector('[data-action="scale-root"]');
+        const typeSel = this._container.querySelector('[data-action="scale-type"]');
+        const chordIn = this._container.querySelector('[data-action="chord-input"]');
+        if (rootSel && scene.scaleContext) rootSel.value = scene.scaleContext.root;
+        if (typeSel && scene.scaleContext) typeSel.value = scene.scaleContext.scale;
+        if (chordIn) chordIn.value = '';
+      }
     });
     this._bus.on('scene:created', () => this._updateSceneTabs());
   }

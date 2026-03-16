@@ -11,6 +11,8 @@ export class SceneManager {
       name,
       bpm,
       layers: [],
+      scaleContext: { root: 'C', scale: 'minor' },
+      chordProgression: { enabled: false, chords: [], currentIndex: 0, cycleCounter: 0 },
     };
     this._scenes.push(scene);
     if (!this._activeId) this._activeId = scene.id;
@@ -34,7 +36,7 @@ export class SceneManager {
     this._bus.emit('scene:switch', { prev, next });
   }
 
-  addLayer({ generatorId, params, color, voice, stability }) {
+  addLayer({ generatorId, params, color, voice, stability, melodicContext, scaleOverride }) {
     const scene = this.getActiveScene();
     if (!scene) return null;
     const layer = {
@@ -54,6 +56,8 @@ export class SceneManager {
       muted: false,
       color: color || '#ffffff',
       pinnedActions: [],
+      melodicContext: melodicContext || null,
+      scaleOverride: scaleOverride || null,
     };
     scene.layers.push(layer);
     this._bus.emit('layer:added', { layer, scene });
@@ -92,6 +96,8 @@ export class SceneManager {
       id: `scene-${crypto.randomUUID().slice(0, 8)}`,
       name: `${source.name} (copy)`,
       bpm: source.bpm,
+      scaleContext: JSON.parse(JSON.stringify(source.scaleContext)),
+      chordProgression: JSON.parse(JSON.stringify(source.chordProgression)),
       layers: source.layers.map(l => ({
         ...l,
         id: `layer-${crypto.randomUUID().slice(0, 8)}`,
@@ -100,6 +106,8 @@ export class SceneManager {
         muted: l.muted,
         stability: l.stability,
         pinnedActions: l.pinnedActions ? [...l.pinnedActions] : [],
+        melodicContext: l.melodicContext ? JSON.parse(JSON.stringify(l.melodicContext)) : null,
+        scaleOverride: l.scaleOverride ? { ...l.scaleOverride } : null,
       })),
     };
     this._scenes.push(scene);

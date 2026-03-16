@@ -1,3 +1,4 @@
+import { generateLayerSteps } from './step-pipeline.js';
 import { mutateParams } from './mutation-engine.js';
 
 const LOOKAHEAD_MS = 25;    // How often the scheduler wakes (ms)
@@ -23,6 +24,7 @@ export class LoopEngine {
 
   setBpm(bpm) {
     this._bpm = Math.max(20, Math.min(300, bpm));
+    if (this._playing) this._startBarTimer();
   }
 
   setScene(scene) {
@@ -64,6 +66,7 @@ export class LoopEngine {
     }
 
     this._timerId = setInterval(() => this._schedule(), LOOKAHEAD_MS);
+    this._startBarTimer();
     this._bus.emit('transport:start', {});
   }
 
@@ -71,7 +74,9 @@ export class LoopEngine {
     if (!this._playing) return;
     this._playing = false;
     clearInterval(this._timerId);
+    clearInterval(this._barTimerId);
     this._timerId = null;
+    this._barTimerId = null;
     this._synth.releaseAllVoices();
     this._bus.emit('transport:stop', {});
   }
@@ -127,14 +132,23 @@ export class LoopEngine {
   _generateSteps(layerId) {
     const layer = this._scene?.layers.find(l => l.id === layerId);
     if (!layer) return [];
-    const gen = this._registry.getGenerator(layer.generatorId);
-    if (!gen) return [];
-    return gen.generate(layer.params);
+    const seed = this._hashLayerId(layerId) + (this._layerState.get(layerId)?.cycleCount || 0);
+    return generateLayerSteps(layer, this._scene, this._registry, seed);
+  }
+
+  _hashLayerId(id) {
+    let h = 0;
+    for (let i = 0; i < id.length; i++) h = ((h << 5) - h + id.charCodeAt(i)) | 0;
+    return Math.abs(h);
   }
 
   _mutateAndRegenerate(layer, state) {
     if (layer.stability < 1) {
       layer.params = mutateParams(layer.params, layer.stability);
+      // Also mutate melodic rules
+      if (layer.melodicContext?.rules) {
+        layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, layer.stability);
+      }
       this._bus.emit('layer:mutated', { layerId: layer.id, params: layer.params, layer });
     }
     state.currentSteps = this._generateSteps(layer.id);
@@ -152,6 +166,7 @@ export class LoopEngine {
 
     this._scene = newScene;
     if (newScene) this._bpm = newScene.bpm;
+    if (this._playing) this._startBarTimer();
 
     // Rebuild layer states aligned to current playhead position
     this._layerState.clear();
@@ -189,6 +204,23 @@ export class LoopEngine {
 
   removeLayerState(layerId) {
     this._layerState.delete(layerId);
+  }
+
+  _startBarTimer() {
+    if (this._barTimerId) clearInterval(this._barTimerId);
+    const barDuration = (4 * 60 / this._bpm) * 1000; // ms per bar
+    this._barTimerId = setInterval(() => this._advanceChord(), barDuration);
+  }
+
+  _advanceChord() {
+    const prog = this._scene?.chordProgression;
+    if (!prog?.enabled || !prog.chords?.length) return;
+    prog.cycleCounter = (prog.cycleCounter || 0) + 1;
+    if (prog.cycleCounter >= (prog.chords[prog.currentIndex]?.duration || 4)) {
+      prog.cycleCounter = 0;
+      prog.currentIndex = (prog.currentIndex + 1) % prog.chords.length;
+      this._bus.emit('chord:changed', { chord: prog.chords[prog.currentIndex], index: prog.currentIndex });
+    }
   }
 
   /** Returns normalized playhead angle (0-1) for the current time */
