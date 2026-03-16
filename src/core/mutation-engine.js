@@ -27,3 +27,24 @@ export function mutateParams(params, stability) {
 
   return result;
 }
+
+/**
+ * Apply a massive one-time perturbation to all mutatable params.
+ * intensity: 0-1, where 1 = full range random jump
+ */
+export function chaosPerturb(params, intensity = 0.8) {
+  const result = {};
+  for (const [key, param] of Object.entries(params)) {
+    if (!param.mutatable || typeof param.value === 'undefined') {
+      result[key] = { ...param };
+      continue;
+    }
+    const range = param.max - param.min;
+    const delta = (Math.random() * 2 - 1) * intensity * range;
+    const raw = param.value + delta;
+    const snapped = Math.round(raw / param.step) * param.step;
+    const clamped = Math.max(param.min, Math.min(param.max, snapped));
+    result[key] = { ...param, value: clamped };
+  }
+  return result;
+}

@@ -25,6 +25,11 @@ export class RadialRenderer {
       }
     });
 
+    this._shockwave = null; // { startTime, intensity }
+    this._bus.on('extinction:triggered', ({ intensity }) => {
+      this._shockwave = { startTime: performance.now(), intensity };
+    });
+
     this._resize();
     window.addEventListener('resize', () => this._resize());
   }
@@ -111,6 +116,32 @@ export class RadialRenderer {
     ctx.arc(cx, cy, 3, 0, Math.PI * 2);
     ctx.fillStyle = '#555';
     ctx.fill();
+
+    // Shockwave effect
+    if (this._shockwave) {
+      const elapsed = (performance.now() - this._shockwave.startTime) / 1000;
+      if (elapsed < 1.5) {
+        const maxRadius = Math.max(cx, cy) * 1.2;
+        const waveRadius = elapsed * maxRadius;
+        const alpha = Math.max(0, 0.4 * (1 - elapsed / 1.5));
+        ctx.beginPath();
+        ctx.arc(cx, cy, waveRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 100, 100, ${alpha})`;
+        ctx.lineWidth = 3 * (1 - elapsed / 1.5);
+        ctx.stroke();
+
+        // Center flash
+        if (elapsed < 0.3) {
+          const flashAlpha = 0.3 * (1 - elapsed / 0.3);
+          ctx.beginPath();
+          ctx.arc(cx, cy, 30 * (1 - elapsed / 0.3), 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 150, 100, ${flashAlpha})`;
+          ctx.fill();
+        }
+      } else {
+        this._shockwave = null;
+      }
+    }
 
     // Cleanup old triggered steps (>300ms)
     const now = performance.now();

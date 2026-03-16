@@ -1,5 +1,5 @@
 import { generateLayerSteps } from './step-pipeline.js';
-import { mutateParams } from './mutation-engine.js';
+import { mutateParams, chaosPerturb } from './mutation-engine.js';
 
 const LOOKAHEAD_MS = 25;    // How often the scheduler wakes (ms)
 const SCHEDULE_AHEAD = 0.1; // How far ahead to schedule (seconds)
@@ -157,6 +157,8 @@ export class LoopEngine {
     state.currentSteps = this._generateSteps(layer.id);
     // Update cached steps for renderer
     layer._cachedSteps = state.currentSteps;
+
+    this._tickRecovery();
   }
 
   /**
@@ -203,6 +205,70 @@ export class LoopEngine {
       cycleCount: 0,
       currentSteps: steps,
     });
+  }
+
+  triggerExtinction(intensity = 0.8) {
+    if (!this._scene) return;
+
+    // Cache pre-extinction stability values for recovery
+    this._preExtinctionStability = new Map();
+
+    for (const layer of this._scene.layers) {
+      this._preExtinctionStability.set(layer.id, layer.stability);
+
+      // Apply chaos to generator params
+      layer.params = chaosPerturb(layer.params, intensity);
+
+      // Apply chaos to melodic rules if present
+      if (layer.melodicContext?.rules) {
+        const firstRule = Object.values(layer.melodicContext.rules)[0];
+        if (firstRule && typeof firstRule === 'object' && 'value' in firstRule) {
+          layer.melodicContext.rules = chaosPerturb(layer.melodicContext.rules, intensity);
+        }
+      }
+
+      // Set stability to 0 (maximum mutation) during chaos
+      layer.stability = 0;
+
+      // Regenerate steps
+      const state = this._layerState.get(layer.id);
+      if (state) {
+        state.currentSteps = this._generateSteps(layer.id);
+        layer._cachedSteps = state.currentSteps;
+      }
+    }
+
+    // Start recovery over 10 cycles
+    this._extinctionRecovery = { cyclesRemaining: 10, totalCycles: 10 };
+
+    this._bus.emit('extinction:triggered', { intensity });
+    this._bus.emit('layer:mutated', { layerId: this._scene.layers[0]?.id, params: this._scene.layers[0]?.params });
+  }
+
+  _tickRecovery() {
+    if (!this._extinctionRecovery || !this._scene) return;
+
+    const { cyclesRemaining, totalCycles } = this._extinctionRecovery;
+    if (cyclesRemaining <= 0) {
+      // Recovery complete — restore original stability
+      for (const layer of this._scene.layers) {
+        const original = this._preExtinctionStability?.get(layer.id);
+        if (original !== undefined) layer.stability = original;
+      }
+      this._extinctionRecovery = null;
+      this._preExtinctionStability = null;
+      this._bus.emit('extinction:recovered', {});
+      return;
+    }
+
+    // Gradually restore stability
+    const progress = 1 - (cyclesRemaining / totalCycles);
+    for (const layer of this._scene.layers) {
+      const original = this._preExtinctionStability?.get(layer.id) ?? 0.7;
+      layer.stability = progress * original; // ramp from 0 toward original
+    }
+
+    this._extinctionRecovery.cyclesRemaining--;
   }
 
   removeLayerState(layerId) {

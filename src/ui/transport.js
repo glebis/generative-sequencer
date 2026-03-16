@@ -29,6 +29,7 @@ export class Transport {
       </select>
       <input class="bpm-input" style="width:120px" type="text" placeholder="Chords: Am F C G" data-action="chord-input">
       <div class="scene-tabs"></div>
+      <button class="transport-btn" data-action="chaos" style="font-size:11px;color:var(--danger)" title="Extinction event!">Chaos</button>
       <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
       <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
       <button class="transport-btn" data-action="add-scene" style="font-size:11px">+</button>
@@ -44,6 +45,7 @@ export class Transport {
       if (action === 'dup-scene') this._bus.emit('scene:duplicate-request', {});
       if (action === 'add-scene') this._bus.emit('scene:create-request', {});
       if (action === 'presets') this._bus.emit('preset:open-browser', {});
+      if (action === 'chaos') this._bus.emit('extinction:request', {});
       if (action === 'select-scene') {
         this._scenes.setActiveScene(e.target.dataset.sceneId);
         this._updateSceneTabs();
