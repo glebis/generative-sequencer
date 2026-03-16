@@ -1,3 +1,5 @@
+import { escapeHtml } from '../core/utils.js';
+
 export class ContextActions {
   constructor(bus, sceneManager, registry, renderer) {
     this._bus = bus;
@@ -66,8 +68,8 @@ export class ContextActions {
       item.className = 'context-menu-item';
       const isPinned = pinned.includes(action.label);
       item.innerHTML = `
-        <span>${action.label}</span>
-        ${action.apply ? `<span class="pin-icon ${isPinned ? 'pinned' : ''}" data-pin="${action.label}">&#9733;</span>` : ''}
+        <span>${escapeHtml(action.label)}</span>
+        ${action.apply ? `<span class="pin-icon ${isPinned ? 'pinned' : ''}" data-pin="${escapeHtml(action.label)}">&#9733;</span>` : ''}
       `;
 
       item.addEventListener('click', (e) => {

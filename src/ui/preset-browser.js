@@ -1,3 +1,5 @@
+import { escapeHtml } from '../core/utils.js';
+
 /**
  * Preset browser — modal overlay for discovering, loading, and saving presets.
  * Opens via a button in the transport bar or keyboard shortcut.
@@ -142,7 +144,7 @@ export class PresetBrowser {
           <div class="preset-tags">
             ${tags.map(tag => `
               <span class="preset-tag ${this._activeTag === tag ? 'active' : ''}"
-                    data-action="filter-tag" data-tag="${tag}">${tag}</span>
+                    data-action="filter-tag" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</span>
             `).join('')}
           </div>
         ` : ''}
@@ -168,12 +170,12 @@ export class PresetBrowser {
     return `
       <div class="preset-card" data-preset-id="${preset.id}">
         <div class="preset-card-main" data-action="load-preset" data-preset-id="${preset.id}">
-          <div class="preset-card-name">${preset.name}</div>
-          <div class="preset-card-desc">${preset.description || ''}</div>
+          <div class="preset-card-name">${escapeHtml(preset.name)}</div>
+          <div class="preset-card-desc">${escapeHtml(preset.description || '')}</div>
           <div class="preset-card-meta">
             ${preset.scene?.bpm ? `<span>${preset.scene.bpm} BPM</span>` : ''}
             ${preset.scene?.layers ? `<span>${preset.scene.layers.length} layers</span>` : ''}
-            ${preset.tags?.map(t => `<span class="preset-card-tag">${t}</span>`).join('') || ''}
+            ${preset.tags?.map(t => `<span class="preset-card-tag">${escapeHtml(t)}</span>`).join('') || ''}
           </div>
         </div>
         <div class="preset-card-actions">

@@ -1,3 +1,5 @@
+import { escapeHtml } from '../core/utils.js';
+
 export class Transport {
   constructor(container, bus, loopEngine, sceneManager) {
     this._container = container;
@@ -97,7 +99,7 @@ export class Transport {
     tabsEl.innerHTML = this._scenes.getScenes().map(s => `
       <button class="scene-tab ${s.id === active?.id ? 'active' : ''}"
               data-action="select-scene" data-scene-id="${s.id}">
-        ${s.name}
+        ${escapeHtml(s.name)}
       </button>
     `).join('');
   }
