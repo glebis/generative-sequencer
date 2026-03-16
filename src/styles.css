@@ -21,14 +21,14 @@
   --border-default: #222222;
   --border-strong: #333333;
   --border-focus: #444444;
-  --border-accent: #555555;
+  --border-accent: #666666;
 
   /* Text */
   --text-primary: #e0e0e0;
   --text-secondary: #cccccc;
-  --text-muted: #888888;
-  --text-faint: #666666;
-  --text-dim: #555555;
+  --text-muted: #9a9a9a;
+  --text-faint: #8a8a8a;
+  --text-dim: #767676;
 
   /* Accent */
   --accent: #4af626;
