@@ -55,11 +55,6 @@ export function createCompactVoice(ctx, preset) {
     const freq = 440 * Math.pow(2, (note - 69) / 12);
     const amp = (velocity / 127) * 0.5;
 
-    // Oscillator
-    const osc = ctx.createOscillator();
-    osc.type = preset.oscType || 'triangle';
-    osc.frequency.setValueAtTime(freq, t);
-
     // ADSR envelope
     const env = ctx.createGain();
     const a = (preset.adsr?.a || 5) / 1000;
@@ -79,6 +74,52 @@ export function createCompactVoice(ctx, preset) {
     filter.frequency.setValueAtTime(preset.filter?.freq || 800, t);
     filter.Q.setValueAtTime(preset.filter?.q || 2.0, t);
 
+    const stopTime = t + a + d + 0.1 + r + 0.05;
+    const oscType = preset.oscType || 'triangle';
+
+    // Oscillator creation depends on type
+    let osc;
+    let mod = null;
+    let modGain = null;
+
+    switch (oscType) {
+      case 'noise': {
+        // Create a buffer of random samples
+        const bufLen = Math.floor(ctx.sampleRate * (a + d + 0.1 + r + 0.05));
+        const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+        osc = ctx.createBufferSource();
+        osc.buffer = noiseBuf;
+        // Don't set frequency — noise doesn't have pitch
+        break;
+      }
+      case 'FM': {
+        // Carrier oscillator
+        osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        // Modulator oscillator
+        mod = ctx.createOscillator();
+        mod.type = 'sine';
+        mod.frequency.setValueAtTime(freq * 2, t); // 1:2 ratio for metallic character
+        // Modulation depth (index)
+        modGain = ctx.createGain();
+        modGain.gain.setValueAtTime(freq * 1.5, t); // mod index
+        mod.connect(modGain);
+        modGain.connect(osc.frequency);
+        mod.start(t);
+        mod.stop(stopTime);
+        break;
+      }
+      default: {
+        osc = ctx.createOscillator();
+        osc.type = oscType;
+        osc.frequency.setValueAtTime(freq, t);
+        break;
+      }
+    }
+
     // Routing: osc -> filter -> env -> output (+ effect send)
     osc.connect(filter);
     filter.connect(env);
@@ -88,7 +129,6 @@ export function createCompactVoice(ctx, preset) {
       env.connect(effectNode);
     }
 
-    const stopTime = t + a + d + 0.1 + r + 0.05;
     osc.start(t);
     osc.stop(stopTime);
 
@@ -96,6 +136,7 @@ export function createCompactVoice(ctx, preset) {
       osc.disconnect();
       filter.disconnect();
       env.disconnect();
+      if (mod) { mod.disconnect(); modGain.disconnect(); }
     };
   }
 

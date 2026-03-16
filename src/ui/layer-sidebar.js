@@ -112,7 +112,7 @@ export class LayerSidebar {
           <div class="param-row">
             <label>osc</label>
             <select data-layer-id="${layer.id}" data-action="voice-osc">
-              ${['sine', 'triangle', 'square', 'sawtooth'].map(t =>
+              ${['sine', 'triangle', 'square', 'sawtooth', 'noise', 'FM'].map(t =>
                 `<option value="${t}" ${preset.oscType === t ? 'selected' : ''}>${t}</option>`
               ).join('')}
             </select>
