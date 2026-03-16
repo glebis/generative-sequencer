@@ -56,7 +56,7 @@ const DEFAULT_COLORS = ['#4af626', '#26c8f6', '#f6a626', '#f626c8'];
 function createDefaultScene() {
   sceneManager.createScene('Scene 1', 120);
   addLayerToScene('euclidean', { steps: 16, pulses: 5, rotation: 0, note: 60, velocity: 100 }, 0);
-  addLayerToScene('euclidean', { steps: 12, pulses: 3, rotation: 0, note: 72, velocity: 80 }, 1);
+  addLayerToScene('step-sequencer', { steps: 12, pattern: '0,3,6,9', note: 72, velocity: 80 }, 1);
   addLayerToScene('probabilistic', { steps: 16, density: 0.4, note: 48, velocity: 110, seed: 42 }, 2);
 }
 
