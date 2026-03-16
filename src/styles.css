@@ -310,8 +310,13 @@ body {
 }
 
 .layer-mute {
-  font-size: 9px;
-  padding: 2px 4px;
+  font-size: 10px;
+  padding: 4px 6px;
+  min-width: 24px;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 2px;
   opacity: 0.3;
   cursor: pointer;
@@ -323,7 +328,10 @@ body {
 .layer-mute.active { opacity: 1; color: var(--danger); }
 
 .layer-expand {
-  font-size: 9px;
+  font-size: 10px;
+  padding: 4px;
+  min-width: 20px;
+  text-align: center;
   color: var(--text-dim);
   display: inline-block;
   transition: transform var(--dur-fast) var(--ease-out-quart);
@@ -392,7 +400,7 @@ body {
 .param-slider {
   -webkit-appearance: none;
   width: 100%;
-  height: 3px;
+  height: 4px;
   background: var(--bg-active);
   border-radius: 2px;
   outline: none;
@@ -400,8 +408,8 @@ body {
 }
 .param-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 10px;
-  height: 10px;
+  width: 16px;
+  height: 16px;
   background: var(--text-muted);
   border-radius: 50%;
   cursor: pointer;
@@ -468,8 +476,9 @@ body {
   transform-origin: top left;
 }
 .context-menu-item {
-  padding: 8px 16px;
+  padding: 10px 16px;
   font-size: 13px;
+  min-height: 36px;
   cursor: pointer;
   display: flex;
   justify-content: space-between;
@@ -565,8 +574,8 @@ body {
   padding: 4px 20px 8px;
 }
 .preset-tag {
-  font-size: 10px;
-  padding: 3px 8px;
+  font-size: 11px;
+  padding: 5px 10px;
   border-radius: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--bg-active);
@@ -658,8 +667,9 @@ body {
   border: none;
   color: var(--text-dim);
   cursor: pointer;
-  padding: 4px 8px;
-  font-size: 14px;
+  padding: 8px 12px;
+  font-size: 16px;
+  min-width: 40px;
   flex: 1;
   display: flex;
   align-items: center;
