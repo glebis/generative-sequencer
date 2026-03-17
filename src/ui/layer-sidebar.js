@@ -32,6 +32,20 @@ export class LayerSidebar {
       }
     });
 
+    // Mutate button heat effect
+    bus.on('mutate:heat', ({ layerId, intensity }) => {
+      const btn = this._container.querySelector(`[data-action="force-mutate"][data-layer-id="${layerId}"]`);
+      if (!btn) return;
+      // Shake intensity scales with heat level
+      btn.classList.remove('mutate-shake', 'mutate-heat-2', 'mutate-heat-3', 'mutate-heat-4', 'mutate-heat-5');
+      void btn.offsetWidth; // force reflow to restart animation
+      btn.classList.add('mutate-shake');
+      if (intensity >= 2) btn.classList.add(`mutate-heat-${Math.min(intensity, 5)}`);
+      setTimeout(() => {
+        btn.classList.remove('mutate-shake', 'mutate-heat-2', 'mutate-heat-3', 'mutate-heat-4', 'mutate-heat-5');
+      }, 600);
+    });
+
     bus.on('layer:added', () => this._render());
     bus.on('layer:removed', () => this._render());
     bus.on('layer:updated', ({ layer }) => {

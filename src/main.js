@@ -449,6 +449,7 @@ if (!window.__seqHandlersWired) {
     layer._cachedSteps = generateLayerSteps(layer, sceneManager.getActiveScene(), registry, Date.now());
     bus.emit('layer:mutated', { layerId, params: layer.params, layer });
     bus.emit('layer:updated', { layer });
+    bus.emit('mutate:heat', { layerId, intensity: heat.count });
   });
 
   bus.on('layer:mutated', ({ layerId }) => {
