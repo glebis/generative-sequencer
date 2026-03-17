@@ -205,8 +205,8 @@ export class RadialRenderer {
       cx + Math.cos(angle) * (maxRadius + 20),
       cy + Math.sin(angle) * (maxRadius + 20)
     );
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
     // Center dot
@@ -345,11 +345,11 @@ export class RadialRenderer {
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     if (isSelected) {
-      ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.15)' : this._colorWithAlpha(color, 0.4);
+      ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.15)' : this._colorWithAlpha(color, 0.5);
       ctx.lineWidth = 2.5;
     } else {
-      ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.1)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = layer.muted ? 'rgba(255,255,255,0.05)' : this._colorWithAlpha(color, 0.2);
+      ctx.lineWidth = 1.5;
     }
     ctx.stroke();
 
@@ -417,10 +417,10 @@ export class RadialRenderer {
       const bx = cx + Math.cos(angle) * breatheR;
       const by = cy + Math.sin(angle) * breatheR;
 
-      const baseSize = 3 + (step.velocity / 127) * 5;
+      const baseSize = 4 + (step.velocity / 127) * 6;
       const alpha = muted
-        ? 0.12  // dimmed but visible
-        : 0.3 + step.probability * 0.7;
+        ? 0.15  // dimmed but visible
+        : 0.5 + step.probability * 0.5;
 
       // Glow for recently triggered (skip if muted)
       let glowScale = 1;
@@ -429,9 +429,9 @@ export class RadialRenderer {
         const trigTime = this._triggeredSteps.get(trigKey);
         if (trigTime) {
           const elapsed = performance.now() - trigTime;
-          glowScale = 1 + Math.max(0, 1 - elapsed / 300) * 0.8;
+          glowScale = 1 + Math.max(0, 1 - elapsed / 300) * 1.2;
 
-          const glowAlpha = 0.2 * (1 - elapsed / 300);
+          const glowAlpha = 0.35 * (1 - elapsed / 300);
           if (glowAlpha > 0) {
             ctx.beginPath();
             ctx.arc(bx, by, baseSize * glowScale * 1.5, 0, Math.PI * 2);
