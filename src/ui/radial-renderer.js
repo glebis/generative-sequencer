@@ -181,6 +181,25 @@ export class RadialRenderer {
       ? (maxRadius - minRadius) / (visibleLayers.length - 1)
       : 0;
 
+    // Playhead (drawn BEFORE rings so dots render on top)
+    const angle = this._loop.getPlayheadAngle() * Math.PI * 2 - Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(
+      cx + Math.cos(angle) * (maxRadius + 20),
+      cy + Math.sin(angle) * (maxRadius + 20)
+    );
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Center dot
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#444';
+    ctx.fill();
+
+    // Draw rings (on top of playhead)
     for (let i = 0; i < visibleLayers.length; i++) {
       const layer = visibleLayers[i];
       const radius = visibleLayers.length === 1
@@ -196,24 +215,6 @@ export class RadialRenderer {
         ctx.globalAlpha = prevAlpha;
       }
     }
-
-    // Playhead
-    const angle = this._loop.getPlayheadAngle() * Math.PI * 2 - Math.PI / 2;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(
-      cx + Math.cos(angle) * (maxRadius + 20),
-      cy + Math.sin(angle) * (maxRadius + 20)
-    );
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Center dot
-    ctx.beginPath();
-    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
-    ctx.fillStyle = '#555';
-    ctx.fill();
 
     // Shockwave effect
     if (this._shockwave) {
