@@ -93,7 +93,10 @@ export class LoopEngine {
       const dur = this._stepDuration(stepCount);
 
       while (state.nextStepTime < deadline) {
-        this._scheduleStep(layer, state, state.nextStepTime);
+        // Shuffle: offset odd steps by a fraction of step duration
+        const shuffle = layer.shuffle?.value ?? 0; // 0-1, where 0.5 = straight, >0.5 = swing
+        const shuffleOffset = (state.stepIndex % 2 === 1) ? shuffle * dur * 0.5 : 0;
+        this._scheduleStep(layer, state, state.nextStepTime + shuffleOffset);
         state.stepIndex++;
 
         if (state.stepIndex >= stepCount) {
@@ -151,6 +154,10 @@ export class LoopEngine {
         if (firstRule && typeof firstRule === 'object' && 'value' in firstRule) {
           layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, layer.stability);
         }
+      }
+      // Mutate shuffle
+      if (layer.shuffle && typeof layer.shuffle === 'object' && 'value' in layer.shuffle) {
+        layer.shuffle = mutateParams({ shuffle: layer.shuffle }, layer.stability).shuffle;
       }
       this._bus.emit('layer:mutated', { layerId: layer.id, params: layer.params, layer });
     }

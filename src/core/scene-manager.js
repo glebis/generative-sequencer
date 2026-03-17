@@ -54,10 +54,12 @@ export class SceneManager {
       },
       stability: stability ?? 0.7,
       muted: false,
+      soloed: false,
       color: color || '#ffffff',
       pinnedActions: [],
       melodicContext: melodicContext || null,
       scaleOverride: scaleOverride || null,
+      shuffle: { value: 0, min: 0, max: 0.8, step: 0.05, mutatable: true, drift: 0.05 },
     };
     scene.layers.push(layer);
     this._bus.emit('layer:added', { layer, scene });

@@ -30,6 +30,7 @@ export class Transport {
       <input class="bpm-input" style="width:120px" type="text" placeholder="Chords: Am F C G" data-action="chord-input">
       <div class="scene-tabs"></div>
       <button class="transport-btn" data-action="chaos" style="font-size:11px;color:var(--danger)" title="Extinction event!">Chaos</button>
+      <button class="transport-btn" data-action="atonal" style="font-size:11px" title="Toggle atonal mode (chromatic scale)">Atonal</button>
       <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
       <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
       <button class="transport-btn" data-action="add-scene" style="font-size:11px">+</button>
@@ -46,6 +47,21 @@ export class Transport {
       if (action === 'add-scene') this._bus.emit('scene:create-request', {});
       if (action === 'presets') this._bus.emit('preset:open-browser', {});
       if (action === 'chaos') this._bus.emit('extinction:request', {});
+      if (action === 'atonal') {
+        const scene = this._scenes.getActiveScene();
+        if (scene?.scaleContext) {
+          const isAtonal = scene.scaleContext.scale === 'chromatic';
+          if (isAtonal) {
+            scene.scaleContext.scale = scene._prevScale || 'minor';
+            e.target.style.color = '';
+          } else {
+            scene._prevScale = scene.scaleContext.scale;
+            scene.scaleContext.scale = 'chromatic';
+            e.target.style.color = 'var(--accent)';
+          }
+          this._bus.emit('scale:changed', { scaleContext: scene.scaleContext });
+        }
+      }
       if (action === 'select-scene') {
         this._scenes.setActiveScene(e.target.dataset.sceneId);
         this._updateSceneTabs();

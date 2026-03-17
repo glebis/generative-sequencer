@@ -79,6 +79,7 @@ export class LayerSidebar {
           <div class="color-swatch" style="background:${layer.color}"></div>
           <span class="layer-name">${escapeHtml(layer.generatorId)}</span>
           <span class="layer-mute ${layer.muted ? 'active' : ''}" data-action="mute" data-layer-id="${layer.id}">M</span>
+          <span class="layer-solo ${layer.soloed ? 'active' : ''}" data-action="solo" data-layer-id="${layer.id}">S</span>
           <span class="layer-expand">▸</span>
         </div>
 
@@ -214,6 +215,12 @@ export class LayerSidebar {
           ` : ''}
         </div>
 
+        <!-- Shuffle -->
+        <div class="param-section">
+          <div class="section-label">Timing</div>
+          ${this._renderSlider(layer.id, 'shuffle', 'shuffle', Math.round((layer.shuffle?.value ?? 0) * 100), 0, 80, '%')}
+        </div>
+
         ${layer.voice?.mode !== 'sample' && layer.melodicContext ? `
         <div class="param-section">
           <div class="section-label">Melody</div>
@@ -232,7 +239,10 @@ export class LayerSidebar {
         </div>
         ` : ''}
 
-        <button class="transport-btn sidebar-delete-btn" data-action="remove" data-layer-id="${layer.id}">Remove Layer</button>
+        <div style="display:flex;gap:4px;margin-top:8px">
+          <button class="transport-btn" style="flex:1;font-size:10px" data-action="force-mutate" data-layer-id="${layer.id}">Mutate</button>
+          <button class="transport-btn sidebar-delete-btn" style="flex:1" data-action="remove" data-layer-id="${layer.id}">Remove</button>
+        </div>
       </div>
     `;
   }
@@ -322,8 +332,28 @@ export class LayerSidebar {
         if (layer) this._scenes.updateLayer(layerId, { muted: !layer.muted });
         this._render();
       }
+      if (action === 'solo' && layerId) {
+        e.stopPropagation();
+        const scene = this._scenes.getActiveScene();
+        if (!scene) return;
+        const layer = this._scenes.getLayer(layerId);
+        if (!layer) return;
+        const wasSoloed = layer.soloed;
+        // Toggle solo on this layer
+        layer.soloed = !wasSoloed;
+        // If any layer is soloed, mute all non-soloed layers
+        const anySoloed = scene.layers.some(l => l.soloed);
+        for (const l of scene.layers) {
+          l.muted = anySoloed ? !l.soloed : false;
+        }
+        this._render();
+      }
       if (action === 'add-layer') {
         this._bus.emit('layer:add-request', {});
+      }
+      if (action === 'force-mutate' && layerId) {
+        e.stopPropagation();
+        this._bus.emit('layer:force-mutate', { layerId });
       }
       if (action === 'remove' && layerId) {
         this._bus.emit('layer:remove-request', { layerId });
@@ -369,6 +399,11 @@ export class LayerSidebar {
       if (action === 'stability') {
         layer.stability = val / 100;
         if (valueSpan) valueSpan.textContent = Math.round(val) + '%';
+        return;
+      }
+      if (action === 'shuffle') {
+        if (layer.shuffle) layer.shuffle.value = val / 100;
+        if (valueSpan) valueSpan.textContent = val + '%';
         return;
       }
 

@@ -17,6 +17,7 @@ import { PresetBrowser } from './ui/preset-browser.js';
 import { Toast } from './ui/toast.js';
 import { builtInPresets } from './presets/built-in.js';
 import { generateLayerSteps } from './core/step-pipeline.js';
+import { mutateParams } from './core/mutation-engine.js';
 import { parseChordString } from './core/chord-utils.js';
 import { createDefaultMelodicContext } from './core/melodic-context.js';
 
@@ -381,6 +382,27 @@ if (!window.__seqHandlersWired) {
   bus.on('extinction:request', () => {
     if (!loopEngine.playing) return;
     loopEngine.triggerExtinction(0.8);
+  });
+
+  bus.on('layer:force-mutate', ({ layerId }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer) return;
+    const origStability = layer.stability;
+    layer.stability = 0;
+    layer.params = mutateParams(layer.params, 0);
+    if (layer.melodicContext?.rules) {
+      const firstRule = Object.values(layer.melodicContext.rules)[0];
+      if (firstRule && typeof firstRule === 'object' && 'value' in firstRule) {
+        layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, 0);
+      }
+    }
+    if (layer.shuffle && typeof layer.shuffle === 'object' && 'value' in layer.shuffle) {
+      layer.shuffle = mutateParams({ shuffle: layer.shuffle }, 0).shuffle;
+    }
+    layer.stability = origStability;
+    layer._cachedSteps = generateLayerSteps(layer, sceneManager.getActiveScene(), registry, Date.now());
+    bus.emit('layer:mutated', { layerId, params: layer.params, layer });
+    bus.emit('layer:updated', { layer });
   });
 
   bus.on('layer:mutated', ({ layerId }) => {
