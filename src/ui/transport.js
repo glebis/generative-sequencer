@@ -14,8 +14,11 @@ export class Transport {
     this._container.innerHTML = `
       <button class="transport-btn" data-action="play">Play</button>
       <button class="transport-btn" data-action="stop">Stop</button>
+      <button class="transport-btn" data-action="record" style="font-size:11px" title="Record audio">Rec</button>
       <label style="color:#888;font-size:12px">BPM</label>
       <input class="bpm-input" type="number" value="120" min="20" max="300">
+      <label style="color:var(--text-muted);font-size:11px">Vol</label>
+      <input class="bpm-input" style="width:50px" type="range" min="0" max="100" value="80" data-action="master-volume">
       <label style="color:var(--text-muted,#888);font-size:11px">Key</label>
       <select class="bpm-input" style="width:auto" data-action="scale-root">
         ${['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].map(n =>
@@ -46,6 +49,7 @@ export class Transport {
       if (action === 'dup-scene') this._bus.emit('scene:duplicate-request', {});
       if (action === 'add-scene') this._bus.emit('scene:create-request', {});
       if (action === 'presets') this._bus.emit('preset:open-browser', {});
+      if (action === 'record') this._bus.emit('record:toggle', {});
       if (action === 'chaos') this._bus.emit('extinction:request', {});
       if (action === 'atonal') {
         const scene = this._scenes.getActiveScene();
@@ -150,6 +154,21 @@ export class Transport {
       }
     });
     this._bus.on('scene:created', () => this._updateSceneTabs());
+
+    this._bus.on('record:started', () => {
+      const btn = this._container.querySelector('[data-action="record"]');
+      if (btn) { btn.classList.add('recording'); btn.textContent = 'Stop Rec'; }
+    });
+    this._bus.on('record:stopped', () => {
+      const btn = this._container.querySelector('[data-action="record"]');
+      if (btn) { btn.classList.remove('recording'); btn.textContent = 'Rec'; }
+    });
+
+    this._container.addEventListener('input', (e) => {
+      if (e.target.dataset.action === 'master-volume') {
+        this._bus.emit('master:volume', { value: parseInt(e.target.value) / 100 });
+      }
+    });
   }
 
   _updateSceneTabs() {

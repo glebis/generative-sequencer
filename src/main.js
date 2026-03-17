@@ -280,6 +280,30 @@ if (!window.__seqHandlersWired) {
     }
   });
 
+  bus.on('record:toggle', async () => {
+    if (synthCore.isRecording) {
+      const blob = await synthCore.stopRecording();
+      if (blob) {
+        // Auto-download the file
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `sequencer-${Date.now()}.webm`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      bus.emit('record:stopped', {});
+    } else {
+      await ensureAudio();
+      synthCore.startRecording();
+      bus.emit('record:started', {});
+    }
+  });
+
+  bus.on('master:volume', ({ value }) => {
+    synthCore.setMasterVolume(value);
+  });
+
   bus.on('layer:add-request', () => {
     const scene = sceneManager.getActiveScene();
     if (!scene) return;
