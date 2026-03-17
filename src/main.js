@@ -457,6 +457,20 @@ if (!window.__seqHandlersWired) {
   });
 }
 
+// --- Navigation guard ---
+window.addEventListener('beforeunload', (e) => {
+  if (synthCore.isRecording) {
+    e.preventDefault();
+    e.returnValue = 'Recording in progress — your recording will be lost if you leave.';
+    return e.returnValue;
+  }
+  if (loopEngine.playing) {
+    e.preventDefault();
+    e.returnValue = 'Sequencer is playing. Leave anyway?';
+    return e.returnValue;
+  }
+});
+
 // --- Persistence ---
 const STORAGE_KEY = 'radial-seq:scenes';
 
