@@ -240,8 +240,8 @@ export class LayerSidebar {
         ` : ''}
 
         <div style="display:flex;gap:4px;margin-top:8px">
-          <button class="transport-btn" style="flex:1;font-size:10px" data-action="force-mutate" data-layer-id="${layer.id}">Mutate</button>
-          <button class="transport-btn sidebar-delete-btn" style="flex:1" data-action="remove" data-layer-id="${layer.id}">Remove</button>
+          <button class="transport-btn" style="flex:1;font-size:10px;padding:6px 8px" data-action="force-mutate" data-layer-id="${layer.id}">Mutate</button>
+          <button class="transport-btn" style="flex:1;font-size:10px;padding:6px 8px;color:var(--danger);border-color:var(--danger-border)" data-action="remove" data-layer-id="${layer.id}">Remove</button>
         </div>
       </div>
     `;

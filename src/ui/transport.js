@@ -32,6 +32,7 @@ export class Transport {
       </select>
       <input class="bpm-input" style="width:120px" type="text" placeholder="Chords: Am F C G" data-action="chord-input">
       <div class="scene-tabs"></div>
+      <button class="transport-btn" data-action="master-fx" style="font-size:11px" title="Master effects">FX</button>
       <button class="transport-btn" data-action="chaos" style="font-size:11px;color:var(--danger)" title="Extinction event!">Chaos</button>
       <button class="transport-btn" data-action="atonal" style="font-size:11px" title="Toggle atonal mode (chromatic scale)">Atonal</button>
       <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
@@ -50,6 +51,7 @@ export class Transport {
       if (action === 'add-scene') this._bus.emit('scene:create-request', {});
       if (action === 'presets') this._bus.emit('preset:open-browser', {});
       if (action === 'record') this._bus.emit('record:toggle', {});
+      if (action === 'master-fx') this._bus.emit('master-fx:toggle', {});
       if (action === 'chaos') this._bus.emit('extinction:request', {});
       if (action === 'atonal') {
         const scene = this._scenes.getActiveScene();

@@ -57,6 +57,11 @@ const presetBrowser = new PresetBrowser(bus, presetManager, sceneManager, regist
 
 const toast = new Toast();
 
+// Master FX panel
+import { MasterFX } from './ui/master-fx.js';
+const masterFX = new MasterFX(bus, synthCore);
+bus.on('master-fx:toggle', () => masterFX.toggle());
+
 // Open preset browser via bus event (from transport button)
 bus.on('preset:open-browser', () => presetBrowser.show());
 
@@ -408,20 +413,37 @@ if (!window.__seqHandlersWired) {
     loopEngine.triggerExtinction(0.8);
   });
 
+  // Force mutation — intensity increases with rapid presses
+  const _mutateHeat = new Map(); // layerId → { count, lastTime }
   bus.on('layer:force-mutate', ({ layerId }) => {
     const layer = sceneManager.getLayer(layerId);
     if (!layer) return;
+
+    // Track rapid presses: if pressed within 800ms, increase intensity
+    const now = Date.now();
+    const heat = _mutateHeat.get(layerId) || { count: 0, lastTime: 0 };
+    if (now - heat.lastTime < 800) {
+      heat.count = Math.min(heat.count + 1, 5); // max 5x intensity
+    } else {
+      heat.count = 1;
+    }
+    heat.lastTime = now;
+    _mutateHeat.set(layerId, heat);
+
+    // Apply N rounds of mutation at stability 0
     const origStability = layer.stability;
     layer.stability = 0;
-    layer.params = mutateParams(layer.params, 0);
-    if (layer.melodicContext?.rules) {
-      const firstRule = Object.values(layer.melodicContext.rules)[0];
-      if (firstRule && typeof firstRule === 'object' && 'value' in firstRule) {
-        layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, 0);
+    for (let i = 0; i < heat.count; i++) {
+      layer.params = mutateParams(layer.params, 0);
+      if (layer.melodicContext?.rules) {
+        const firstRule = Object.values(layer.melodicContext.rules)[0];
+        if (firstRule && typeof firstRule === 'object' && 'value' in firstRule) {
+          layer.melodicContext.rules = mutateParams(layer.melodicContext.rules, 0);
+        }
       }
-    }
-    if (layer.shuffle && typeof layer.shuffle === 'object' && 'value' in layer.shuffle) {
-      layer.shuffle = mutateParams({ shuffle: layer.shuffle }, 0).shuffle;
+      if (layer.shuffle && typeof layer.shuffle === 'object' && 'value' in layer.shuffle) {
+        layer.shuffle = mutateParams({ shuffle: layer.shuffle }, 0).shuffle;
+      }
     }
     layer.stability = origStability;
     layer._cachedSteps = generateLayerSteps(layer, sceneManager.getActiveScene(), registry, Date.now());
