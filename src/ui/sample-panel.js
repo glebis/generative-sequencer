@@ -466,6 +466,13 @@ export class SamplePanel {
       return;
     }
 
+    // stop() returns null if recorder was already stopped (race with auto-stop)
+    if (!this._recordedBuffer) {
+      this._recState = 'idle';
+      this._renderRecorderIdle();
+      return;
+    }
+
     // Check minimum duration — show brief message instead of silent discard
     if (this._recordedBuffer.duration < 0.05) {
       this._recordedBuffer = null;
