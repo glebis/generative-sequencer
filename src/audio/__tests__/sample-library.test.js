@@ -102,6 +102,14 @@ describe('SampleLibrary', () => {
       const lib = new SampleLibrary();
       expect(lib.rename('nope', 'x')).toBe(false);
     });
+    it('rejects rename when target name already exists', () => {
+      const lib = new SampleLibrary();
+      lib.set('a', fakeBuffer(), 'imported');
+      lib.set('b', fakeBuffer(), 'imported');
+      expect(lib.rename('a', 'b')).toBe(false);
+      expect(lib.has('a')).toBe(true);
+      expect(lib.has('b')).toBe(true);
+    });
   });
   describe('getWaveformPeaks', () => {
     it('returns cached peaks array', () => {

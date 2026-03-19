@@ -38,6 +38,7 @@ export class SampleLibrary {
   rename(id, newName) {
     const entry = this._entries.get(id);
     if (!entry) return false;
+    if (this._entries.has(newName)) return false; // reject collision
     this._entries.delete(id);
     this._entries.set(newName, entry);
     return true;
@@ -78,13 +79,18 @@ export class SampleLibrary {
   }
 
   _computePeaks(buffer, numBuckets) {
-    const data = buffer.getChannelData(0);
-    const bucketSize = Math.floor(data.length / numBuckets);
+    const actualBuckets = Math.min(numBuckets, buffer.length);
+    if (actualBuckets <= 0) return new Float32Array(numBuckets);
+    const bucketSize = Math.max(1, Math.floor(buffer.length / actualBuckets));
     const peaks = new Float32Array(numBuckets);
-    for (let i = 0; i < numBuckets; i++) {
+    // Aggregate across all channels for accurate stereo representation
+    for (let i = 0; i < actualBuckets; i++) {
       let max = 0;
-      for (let j = 0; j < bucketSize; j++) {
-        max = Math.max(max, Math.abs(data[i * bucketSize + j]));
+      for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+        const data = buffer.getChannelData(ch);
+        for (let j = 0; j < bucketSize && i * bucketSize + j < data.length; j++) {
+          max = Math.max(max, Math.abs(data[i * bucketSize + j]));
+        }
       }
       peaks[i] = max;
     }
