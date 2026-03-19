@@ -233,13 +233,14 @@ export class SamplePanel {
   }
 
   // --- Audition ---
-  _toggleAudition(sampleId) {
+  async _toggleAudition(sampleId) {
     if (this._auditionSource) {
       this._stopAudition();
       return;
     }
     const buffer = this._lib.get(sampleId);
     if (!buffer) return;
+    await this._synth.init();
     const ctx = this._synth.ctx;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -368,6 +369,9 @@ export class SamplePanel {
   }
 
   async _startRecording() {
+    // Ensure AudioContext is initialized (requires user gesture — we're in a click handler)
+    await this._synth.init();
+
     const { MicRecorder } = await import('../audio/mic-recorder.js');
     if (!this._micRecorder) {
       this._micRecorder = new MicRecorder(this._synth.ctx);
