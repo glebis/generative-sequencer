@@ -47,7 +47,7 @@ export class MicRecorder {
     this._chunks = [];
     this._recorder = new MediaRecorder(this._stream, mimeType ? { mimeType } : undefined);
     this._recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this._chunks.push(e.data);
+      if (e.data && e.data.size > 0) this._chunks.push(e.data);
     };
     this._recorder.start(100); // collect every 100ms
     this._recording = true;
@@ -78,7 +78,7 @@ export class MicRecorder {
       this._recorder.onstop = async () => {
         try {
           if (this._chunks.length === 0) {
-            resolve(null); // no data captured
+            resolve(null);
             return;
           }
           const blob = new Blob(this._chunks, { type: mimeType });
