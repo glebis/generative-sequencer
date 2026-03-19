@@ -157,7 +157,7 @@ async function ensureAudio() {
   audioIniting = true;
   await synthCore.init();
   sampleLibrary.generateBuiltIns(synthCore.ctx);
-  sidebar.setSampleList(sampleLibrary.list());
+  sidebar.setSampleList(sampleLibrary.list().map(s => s.id));
   audioInited = true;
 
   const scene = sceneManager.getActiveScene();
