@@ -20,6 +20,7 @@ import { generateLayerSteps } from './core/step-pipeline.js';
 import { mutateParams } from './core/mutation-engine.js';
 import { parseChordString } from './core/chord-utils.js';
 import { createDefaultMelodicContext } from './core/melodic-context.js';
+import { SamplePanel } from './ui/sample-panel.js';
 
 // --- Init (HMR-safe: persist core state on window) ---
 if (!window.__seq) {
@@ -44,6 +45,9 @@ const transport = new Transport(
 );
 const sidebar = new LayerSidebar(
   document.getElementById('layer-sidebar'), bus, sceneManager, registry
+);
+const samplePanel = new SamplePanel(
+  document.getElementById('sample-panel'), bus, sceneManager, synthCore, sampleLibrary
 );
 
 // WebSocket
@@ -389,6 +393,51 @@ if (!window.__seqHandlersWired) {
       if (needsSample && existing.setBuffer) {
         const buffer = sampleLibrary.get(preset.sampleId);
         existing.setBuffer(buffer);
+      }
+    }
+  });
+
+  // --- Sample panel events ---
+  bus.on('sample:select', ({ sampleId }) => {
+    const expandedLayerId = sidebar._expandedLayerId;
+    if (!expandedLayerId) return;
+    const layer = sceneManager.getLayer(expandedLayerId);
+    if (!layer || layer.voice?.mode !== 'sample') return;
+    layer.voice.preset.sampleId = sampleId;
+    const voice = synthCore.getVoice(expandedLayerId);
+    if (voice?.setBuffer) {
+      const buffer = sampleLibrary.get(sampleId);
+      if (buffer) voice.setBuffer(buffer);
+    }
+    bus.emit('layer:updated', { layer });
+  });
+
+  bus.on('sample:added', () => {
+    sidebar.setSampleList(sampleLibrary.list().map(s => s.id));
+  });
+
+  bus.on('sample:deleted', ({ id }) => {
+    sidebar.setSampleList(sampleLibrary.list().map(s => s.id));
+    const scene = sceneManager.getActiveScene();
+    if (!scene) return;
+    const fallbackId = sampleLibrary.list()[0]?.id;
+    for (const layer of scene.layers) {
+      if (layer.voice?.mode === 'sample' && layer.voice.preset.sampleId === id) {
+        layer.voice.preset.sampleId = fallbackId || null;
+        const voice = synthCore.getVoice(layer.id);
+        if (voice?.setBuffer && fallbackId) voice.setBuffer(sampleLibrary.get(fallbackId));
+        bus.emit('layer:updated', { layer });
+      }
+    }
+  });
+
+  bus.on('sample:renamed', ({ id, newName }) => {
+    sidebar.setSampleList(sampleLibrary.list().map(s => s.id));
+    const scene = sceneManager.getActiveScene();
+    if (!scene) return;
+    for (const layer of scene.layers) {
+      if (layer.voice?.mode === 'sample' && layer.voice.preset.sampleId === id) {
+        layer.voice.preset.sampleId = newName;
       }
     }
   });
