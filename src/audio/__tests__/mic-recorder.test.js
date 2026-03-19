@@ -99,11 +99,17 @@ describe('MicRecorder', () => {
       let recorderInstance;
       globalThis.MediaRecorder = vi.fn().mockImplementation((stream, opts) => {
         recorderInstance = {
-          start: vi.fn(),
+          start: vi.fn().mockImplementation(function() {
+            // Simulate data available after start
+            setTimeout(() => {
+              if (this.ondataavailable) this.ondataavailable({ data: { size: 100 } });
+            }, 0);
+          }),
           stop: vi.fn().mockImplementation(function() {
             this.state = 'inactive';
             if (this.onstop) setTimeout(() => this.onstop(), 0);
           }),
+          requestData: vi.fn(),
           ondataavailable: null,
           onstop: null,
           state: 'recording',
@@ -112,7 +118,7 @@ describe('MicRecorder', () => {
         return recorderInstance;
       });
       globalThis.MediaRecorder.isTypeSupported = vi.fn().mockReturnValue(true);
-      globalThis.Blob = class { arrayBuffer() { return Promise.resolve(new ArrayBuffer(0)); } };
+      globalThis.Blob = class { constructor() { this.size = 100; } arrayBuffer() { return Promise.resolve(new ArrayBuffer(8)); } };
 
       const rec = new MicRecorder(mockCtx);
       await rec.start({});

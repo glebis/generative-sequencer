@@ -463,6 +463,13 @@ export class SamplePanel {
       console.warn('Recording failed:', err);
       this._recState = 'idle';
       this._renderRecorderIdle();
+      const hint = this._el.querySelector('#sp-duration-hint');
+      if (hint) {
+        const orig = hint.textContent;
+        hint.textContent = `Recording failed: ${err.message || 'decode error'}`;
+        hint.style.color = 'var(--danger)';
+        setTimeout(() => { hint.textContent = orig; hint.style.color = ''; }, 3000);
+      }
       return;
     }
 

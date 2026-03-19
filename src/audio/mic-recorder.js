@@ -72,10 +72,20 @@ export class MicRecorder {
 
     this._stopWaveformLoop();
 
+    // Request final data before stopping to avoid empty chunks
     return new Promise((resolve, reject) => {
+      const mimeType = this._recorder.mimeType;
       this._recorder.onstop = async () => {
         try {
-          const blob = new Blob(this._chunks, { type: this._recorder.mimeType });
+          if (this._chunks.length === 0) {
+            resolve(null); // no data captured
+            return;
+          }
+          const blob = new Blob(this._chunks, { type: mimeType });
+          if (blob.size === 0) {
+            resolve(null);
+            return;
+          }
           const arrayBuffer = await blob.arrayBuffer();
           const audioBuffer = await this._ctx.decodeAudioData(arrayBuffer);
           resolve(audioBuffer);
@@ -85,6 +95,10 @@ export class MicRecorder {
           this._cleanup();
         }
       };
+      // Request any pending data before stopping
+      if (this._recorder.state === 'recording' && this._recorder.requestData) {
+        this._recorder.requestData();
+      }
       this._recorder.stop();
       this._recording = false;
     });
