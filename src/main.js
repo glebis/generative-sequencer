@@ -685,6 +685,8 @@ if (sceneManager.getScenes().length === 0) {
     createDefaultScene();
   }
 }
+// Trigger initial sidebar render after state is loaded
+sidebar._render();
 
 // Wire persistence (only once)
 if (!window.__seqPersistenceWired) {
