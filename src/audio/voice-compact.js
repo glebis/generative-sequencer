@@ -1,126 +1,65 @@
 /**
  * Creates a compact voice -- single oscillator with ADSR envelope,
- * biquad filter, and one optional effect (delay | reverb).
+ * biquad filter, and chainable effects via EffectChain.
  *
- * Returns: { output, trigger, release, dispose, updatePreset, preset }
+ * Returns: { output, trigger, release, dispose, updatePreset, preset, chain }
  *
- * updatePreset() live-updates what it can (delay params, mix, ADSR for next notes).
- * Only recreates the voice if effect type changes.
+ * updatePreset() live-updates what it can (effect params, mix, ADSR for next notes).
+ * Effect chain rebuilds only when the effects array structure changes.
  */
+
+import { EffectChain } from './effect-chain.js';
+
+/**
+ * Migrate old preset.effect (singular) to preset.effects (array).
+ * Mutates the preset in place for backward compatibility.
+ */
+function migratePresetEffects(preset) {
+  if (preset.effects) return; // already migrated
+  if (preset.effect && preset.effect.type && preset.effect.type !== 'none') {
+    const fx = { id: 'fx_legacy_0', type: preset.effect.type, ...preset.effect };
+    // Old format used mix as 0-1, new format uses 0-100
+    if (typeof fx.mix === 'number' && fx.mix <= 1) {
+      fx.mix = Math.round(fx.mix * 100);
+    }
+    // Old format used feedback as 0-1, new format keeps it 0-1
+    preset.effects = [fx];
+  } else {
+    preset.effects = [];
+  }
+}
+
 export function createCompactVoice(ctx, preset) {
+  // Migrate old format
+  migratePresetEffects(preset);
+
   const output = ctx.createGain();
   output.gain.value = 1.0;
 
-  // Store mutable references to effect nodes for live updates
-  let _effectNode = null;
-  let _feedbackGain = null;
-  let _effectGain = null;
-  let _convolverWetGain = null;
-  let _effectType = preset.effect?.type ?? 'none';
-
-  function _buildEffect() {
-    // Disconnect old effect
-    _disposeEffect();
-
-    if (preset.effect?.type === 'delay') {
-      const delaySeconds = (preset.effect.time ?? 200) / 1000;
-      _effectNode = ctx.createDelay(Math.max(delaySeconds, 2.0)); // 2s max for headroom
-      _effectNode.delayTime.value = delaySeconds;
-      _feedbackGain = ctx.createGain();
-      _feedbackGain.gain.value = preset.effect.feedback ?? 0.3;
-      _effectNode.connect(_feedbackGain);
-      _feedbackGain.connect(_effectNode);
-
-      _effectGain = ctx.createGain();
-      _effectGain.gain.value = preset.effect.mix ?? 0.2;
-      _effectNode.connect(_effectGain);
-      _effectGain.connect(output);
-    } else if (preset.effect?.type === 'reverb') {
-      const decay = preset.effect.decay ?? 1.5;
-
-      const length = Math.floor(ctx.sampleRate * decay);
-      const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch++) {
-        const data = impulse.getChannelData(ch);
-        for (let i = 0; i < length; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.5);
-        }
-      }
-
-      const convolver = ctx.createConvolver();
-      convolver.buffer = impulse;
-
-      _convolverWetGain = ctx.createGain();
-      _convolverWetGain.gain.value = preset.effect.mix ?? 0.3;
-
-      convolver.connect(_convolverWetGain);
-      _convolverWetGain.connect(output);
-
-      _effectNode = convolver;
-    }
-
-    _effectType = preset.effect?.type ?? 'none';
-  }
-
-  function _disposeEffect() {
-    if (_effectNode) {
-      try { _effectNode.disconnect(); } catch (_) {}
-      _effectNode = null;
-    }
-    if (_feedbackGain) {
-      try { _feedbackGain.disconnect(); } catch (_) {}
-      _feedbackGain = null;
-    }
-    if (_effectGain) {
-      try { _effectGain.disconnect(); } catch (_) {}
-      _effectGain = null;
-    }
-    if (_convolverWetGain) {
-      try { _convolverWetGain.disconnect(); } catch (_) {}
-      _convolverWetGain = null;
-    }
-  }
-
-  // Build initial effect
-  _buildEffect();
+  // Create effect chain
+  const chain = new EffectChain(ctx);
+  chain.output.connect(output);
+  chain.buildFromPreset(preset.effects);
 
   /**
    * Live-update preset params without recreating the voice.
    * ADSR/filter/oscType changes take effect on the next trigger().
-   * Effect params (delay time, feedback, mix) update immediately via AudioParam.
-   * Effect TYPE change requires rebuilding the effect chain.
+   * Effect params update immediately via AudioParam ramps.
    */
   function updatePreset(newPreset) {
-    // Update the preset reference (trigger() reads from it)
-    Object.assign(preset, newPreset);
+    // Migrate incoming preset if needed
+    migratePresetEffects(newPreset);
 
-    // Live-update effect params if type hasn't changed
-    const newEffectType = newPreset.effect?.type ?? 'none';
-
-    if (newEffectType !== _effectType) {
-      // Effect type changed — must rebuild
-      _buildEffect();
-      return;
+    // Also sync old .effect field for backward compat with sidebar reads
+    if (newPreset.effect && !newPreset.effects) {
+      migratePresetEffects(newPreset);
     }
 
-    if (_effectType === 'delay') {
-      // Smooth transition for delay params
-      const now = ctx.currentTime;
-      if (_effectNode && newPreset.effect) {
-        const newTime = (newPreset.effect.time ?? 200) / 1000;
-        _effectNode.delayTime.linearRampToValueAtTime(newTime, now + 0.05);
-      }
-      if (_feedbackGain && newPreset.effect) {
-        _feedbackGain.gain.linearRampToValueAtTime(newPreset.effect.feedback ?? 0.3, now + 0.05);
-      }
-      if (_effectGain && newPreset.effect) {
-        _effectGain.gain.linearRampToValueAtTime(newPreset.effect.mix ?? 0.2, now + 0.05);
-      }
-    } else if (_effectType === 'reverb') {
-      // Can update mix smoothly; decay requires IR rebuild
-      if (_convolverWetGain && newPreset.effect) {
-        _convolverWetGain.gain.linearRampToValueAtTime(newPreset.effect.mix ?? 0.3, ctx.currentTime + 0.05);
-      }
+    Object.assign(preset, newPreset);
+
+    // If effects array changed structurally, rebuild the chain
+    if (newPreset.effects !== undefined) {
+      chain.buildFromPreset(preset.effects);
     }
   }
 
@@ -189,14 +128,10 @@ export function createCompactVoice(ctx, preset) {
       }
     }
 
-    // Routing: osc -> filter -> env -> output (+ effect send)
+    // Routing: osc -> filter -> env -> chain.input -> chain.output -> voice output
     osc.connect(filter);
     filter.connect(env);
-    env.connect(output);
-
-    if (_effectNode) {
-      env.connect(_effectNode);
-    }
+    env.connect(chain.input);
 
     osc.start(t);
     osc.stop(stopTime);
@@ -214,8 +149,8 @@ export function createCompactVoice(ctx, preset) {
   }
 
   function dispose() {
-    _disposeEffect();
+    chain.dispose();
   }
 
-  return { output, trigger, release, dispose, updatePreset, preset };
+  return { output, trigger, release, dispose, updatePreset, preset, chain };
 }

@@ -46,6 +46,7 @@ const transport = new Transport(
 const sidebar = new LayerSidebar(
   document.getElementById('layer-sidebar'), bus, sceneManager, registry
 );
+sidebar.setSampleLibrary(sampleLibrary);
 const samplePanel = new SamplePanel(
   document.getElementById('sample-panel'), bus, sceneManager, synthCore, sampleLibrary
 );
@@ -102,7 +103,11 @@ bus.on('preset:delete-request', ({ presetId }) => {
 });
 
 // --- Default Scene ---
-const DEFAULT_COLORS = ['#4af626', '#26c8f6', '#f6a626', '#f626c8'];
+const DEFAULT_COLORS = [
+  '#4af626', '#26c8f6', '#f6a626', '#f626c8',
+  '#f62626', '#26f6d8', '#c826f6', '#f6f626',
+  '#2668f6', '#f67826', '#26f680', '#a0a0ff',
+];
 
 function createDefaultScene() {
   sceneManager.createScene('Scene 1', 120);
@@ -131,7 +136,7 @@ function addLayerToScene(generatorId, rawParams, colorIndex) {
         oscType: colorIndex === 2 ? 'sine' : colorIndex === 1 ? 'square' : 'triangle',
         adsr: { a: 5, d: 120, s: 0.3, r: 200 },
         filter: { type: 'lowpass', freq: 1200, q: 2.0 },
-        effect: { type: 'delay', time: 150, feedback: 0.2, mix: 0.15 },
+        effects: [{ id: 'fx_default_0', type: 'delay', time: 150, feedback: 0.2, mix: 15 }],
       },
     },
     melodicContext: createDefaultMelodicContext(),
@@ -186,11 +191,11 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
-  // Number keys 1-4: expand layer
-  if (e.key >= '1' && e.key <= '4' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+  // Number keys 1-9, 0: expand layer (0 = layer 10)
+  if (e.key >= '0' && e.key <= '9' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
     const scene = sceneManager.getActiveScene();
     if (scene) {
-      const idx = parseInt(e.key) - 1;
+      const idx = e.key === '0' ? 9 : parseInt(e.key) - 1;
       if (scene.layers[idx]) {
         bus.emit('layer:select', { layerId: scene.layers[idx].id });
       }
@@ -371,6 +376,77 @@ if (!window.__seqHandlersWired) {
     }
   });
 
+  // --- Effect chain events ---
+  bus.on('effect:add', ({ layerId, effect }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer?.voice?.preset) return;
+    if (!layer.voice.preset.effects) layer.voice.preset.effects = [];
+    layer.voice.preset.effects.push(effect);
+    const voice = synthCore.getVoice(layerId);
+    if (voice?.chain) voice.chain.addEffect(effect);
+    bus.emit('layer:updated', { layer });
+  });
+
+  bus.on('effect:remove', ({ layerId, effectId }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer?.voice?.preset?.effects) return;
+    layer.voice.preset.effects = layer.voice.preset.effects.filter(f => f.id !== effectId);
+    const voice = synthCore.getVoice(layerId);
+    if (voice?.chain) voice.chain.removeEffect(effectId);
+    bus.emit('layer:updated', { layer });
+  });
+
+  bus.on('effect:move', ({ layerId, effectId, direction }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer?.voice?.preset?.effects) return;
+    const effects = layer.voice.preset.effects;
+    const idx = effects.findIndex(f => f.id === effectId);
+    if (idx === -1) return;
+    const newIdx = idx + direction;
+    if (newIdx < 0 || newIdx >= effects.length) return;
+    // Swap in preset array
+    [effects[idx], effects[newIdx]] = [effects[newIdx], effects[idx]];
+    // Reorder in live chain
+    const voice = synthCore.getVoice(layerId);
+    if (voice?.chain) voice.chain.reorder(idx, newIdx);
+    bus.emit('layer:updated', { layer });
+  });
+
+  bus.on('effect:bypass', ({ layerId, effectId }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer?.voice?.preset?.effects) return;
+    const fx = layer.voice.preset.effects.find(f => f.id === effectId);
+    if (!fx) return;
+    fx.bypassed = !fx.bypassed;
+    const voice = synthCore.getVoice(layerId);
+    if (voice?.chain) voice.chain.setBypass(effectId, fx.bypassed);
+    bus.emit('layer:updated', { layer });
+  });
+
+  bus.on('effect:type-change', ({ layerId, effectId, newType }) => {
+    const layer = sceneManager.getLayer(layerId);
+    if (!layer?.voice?.preset?.effects) return;
+    const effects = layer.voice.preset.effects;
+    const idx = effects.findIndex(f => f.id === effectId);
+    if (idx === -1) return;
+    // Build new effect descriptor with defaults for the type
+    const defaults = {
+      delay: { time: 200, feedback: 0.3, mix: 20 },
+      reverb: { decay: 1.5, mix: 30 },
+      distortion: { drive: 50, tone: 4000, mix: 50 },
+    };
+    effects[idx] = { id: effectId, type: newType, ...(defaults[newType] || {}), bypassed: false };
+    // Rebuild the chain
+    const voice = synthCore.getVoice(layerId);
+    if (voice?.chain) voice.chain.buildFromPreset(effects);
+    bus.emit('layer:updated', { layer });
+  });
+
+  bus.on('effect:param-changed', ({ layerId, effectId, params }) => {
+    const voice = synthCore.getVoice(layerId);
+    if (voice?.chain) voice.chain.updateEffect(effectId, params);
+  });
+
   // Recreate voice when synth params change
   bus.on('voice:param-changed', ({ layerId, preset }) => {
     if (!audioInited) return;
@@ -440,6 +516,18 @@ if (!window.__seqHandlersWired) {
         layer.voice.preset.sampleId = newName;
       }
     }
+  });
+
+  // Audition a sample from the sidebar picker
+  bus.on('sample:audition-request', async ({ sampleId }) => {
+    const buffer = sampleLibrary.get(sampleId);
+    if (!buffer) return;
+    await synthCore.init();
+    const ctx = synthCore.ctx;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(synthCore.masterGain);
+    source.start();
   });
 
   bus.on('chords:changed', ({ input }) => {
@@ -567,6 +655,20 @@ function loadState() {
     sceneManager.deserialize(saved);
     for (const scene of sceneManager.getScenes()) {
       for (const layer of scene.layers) {
+        // Migrate old preset.effect (singular) to preset.effects (array)
+        const preset = layer.voice?.preset;
+        if (preset && !preset.effects) {
+          if (preset.effect && preset.effect.type && preset.effect.type !== 'none') {
+            const fx = { id: 'fx_legacy_0', type: preset.effect.type, ...preset.effect };
+            // Old format used mix as 0-1, new format uses 0-100
+            if (typeof fx.mix === 'number' && fx.mix <= 1) {
+              fx.mix = Math.round(fx.mix * 100);
+            }
+            preset.effects = [fx];
+          } else {
+            preset.effects = [];
+          }
+        }
         layer._cachedSteps = generateLayerSteps(layer, scene, registry, Date.now());
       }
     }

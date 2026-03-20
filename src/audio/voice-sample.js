@@ -1,61 +1,42 @@
+/**
+ * Creates a sample-based voice with ADSR envelope, biquad filter,
+ * and chainable effects via EffectChain.
+ *
+ * Returns: { output, trigger, release, dispose, updatePreset, setBuffer, preset, chain }
+ */
+
+import { EffectChain } from './effect-chain.js';
+
+/**
+ * Migrate old preset.effect (singular) to preset.effects (array).
+ */
+function migratePresetEffects(preset) {
+  if (preset.effects) return;
+  if (preset.effect && preset.effect.type && preset.effect.type !== 'none') {
+    const fx = { id: 'fx_legacy_0', type: preset.effect.type, ...preset.effect };
+    // Old format used mix as 0-1, new format uses 0-100
+    if (typeof fx.mix === 'number' && fx.mix <= 1) {
+      fx.mix = Math.round(fx.mix * 100);
+    }
+    preset.effects = [fx];
+  } else {
+    preset.effects = [];
+  }
+}
+
 export function createSampleVoice(ctx, preset, sampleBuffer) {
+  migratePresetEffects(preset);
+
   const output = ctx.createGain();
   output.gain.value = 1.0;
 
   let _buffer = sampleBuffer;
   let _activeNodes = [];
 
-  // Effect chain — same pattern as voice-compact
-  let _effectNode = null;
-  let _feedbackGain = null;
-  let _effectGain = null;
-  let _convolverWetGain = null;
-  let _effectType = preset.effect?.type ?? 'none';
-
-  function _buildEffect() {
-    _disposeEffect();
-    if (preset.effect?.type === 'delay') {
-      const delaySeconds = (preset.effect.time ?? 200) / 1000;
-      _effectNode = ctx.createDelay(Math.max(delaySeconds, 2.0));
-      _effectNode.delayTime.value = delaySeconds;
-      _feedbackGain = ctx.createGain();
-      _feedbackGain.gain.value = preset.effect.feedback ?? 0.3;
-      _effectNode.connect(_feedbackGain);
-      _feedbackGain.connect(_effectNode);
-      _effectGain = ctx.createGain();
-      _effectGain.gain.value = preset.effect.mix ?? 0.2;
-      _effectNode.connect(_effectGain);
-      _effectGain.connect(output);
-    } else if (preset.effect?.type === 'reverb') {
-      const decay = preset.effect.decay ?? 1.5;
-      const length = Math.floor(ctx.sampleRate * decay);
-      const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch++) {
-        const data = impulse.getChannelData(ch);
-        for (let i = 0; i < length; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.5);
-        }
-      }
-      const convolver = ctx.createConvolver();
-      convolver.buffer = impulse;
-      _convolverWetGain = ctx.createGain();
-      _convolverWetGain.gain.value = preset.effect.mix ?? 0.3;
-      convolver.connect(_convolverWetGain);
-      _convolverWetGain.connect(output);
-      _effectNode = convolver;
-    }
-    _effectType = preset.effect?.type ?? 'none';
-  }
-
-  function _disposeEffect() {
-    try { _effectNode?.disconnect(); } catch (_) {}
-    try { _feedbackGain?.disconnect(); } catch (_) {}
-    try { _effectGain?.disconnect(); } catch (_) {}
-    try { _convolverWetGain?.disconnect(); } catch (_) {}
-    _effectNode = _feedbackGain = _effectGain = _convolverWetGain = null;
-  }
-
-  _buildEffect();
+  // Create effect chain
+  const chain = new EffectChain(ctx);
+  chain.output.connect(output);
+  chain.buildFromPreset(preset.effects);
 
   function trigger(note, velocity, time) {
     if (!_buffer) return;
@@ -91,8 +72,9 @@ export function createSampleVoice(ctx, preset, sampleBuffer) {
 
     source.connect(filter);
     filter.connect(env);
-    env.connect(output);
-    if (_effectNode) env.connect(_effectNode);
+
+    // Route through effect chain
+    env.connect(chain.input);
 
     source.start(t, preset.startOffset ?? 0);
 
@@ -126,19 +108,16 @@ export function createSampleVoice(ctx, preset, sampleBuffer) {
   function setBuffer(newBuffer) { _buffer = newBuffer; }
 
   function updatePreset(newPreset) {
+    migratePresetEffects(newPreset);
+
+    if (newPreset.effect && !newPreset.effects) {
+      migratePresetEffects(newPreset);
+    }
+
     Object.assign(preset, newPreset);
-    const newEffectType = newPreset.effect?.type ?? 'none';
-    if (newEffectType !== _effectType) {
-      _buildEffect();
-    } else if (_effectType === 'delay') {
-      const now = ctx.currentTime;
-      if (_effectNode && newPreset.effect) {
-        _effectNode.delayTime.linearRampToValueAtTime((newPreset.effect.time ?? 200) / 1000, now + 0.05);
-      }
-      if (_feedbackGain && newPreset.effect) _feedbackGain.gain.linearRampToValueAtTime(newPreset.effect.feedback ?? 0.3, now + 0.05);
-      if (_effectGain && newPreset.effect) _effectGain.gain.linearRampToValueAtTime(newPreset.effect.mix ?? 0.2, now + 0.05);
-    } else if (_effectType === 'reverb' && _convolverWetGain && newPreset.effect) {
-      _convolverWetGain.gain.linearRampToValueAtTime(newPreset.effect.mix ?? 0.3, ctx.currentTime + 0.05);
+
+    if (newPreset.effects !== undefined) {
+      chain.buildFromPreset(preset.effects);
     }
   }
 
@@ -149,8 +128,8 @@ export function createSampleVoice(ctx, preset, sampleBuffer) {
       try { env.disconnect(); } catch (_) {}
     }
     _activeNodes = [];
-    _disposeEffect();
+    chain.dispose();
   }
 
-  return { output, trigger, release, dispose, updatePreset, setBuffer, preset };
+  return { output, trigger, release, dispose, updatePreset, setBuffer, preset, chain };
 }

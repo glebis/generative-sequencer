@@ -10,7 +10,33 @@ export class LayerSidebar {
     this._expandedLayerId = null;
     this._sampleList = [];
 
+    this._sampleLibrary = null; // set via setSampleLibrary()
+    this._auditionSource = null;
     this._render();
+
+    // Update sample picker display when a sample is selected (from sample panel or elsewhere)
+    bus.on('sample:select', ({ sampleId }) => {
+      if (!this._expandedLayerId) return;
+      // Update the sample picker display in-place if this layer is expanded
+      const pickerName = this._container.querySelector(`.sample-picker[data-layer-id="${this._expandedLayerId}"] .sample-picker-name`);
+      if (pickerName) {
+        pickerName.textContent = sampleId || 'none';
+        // Update audition button data attribute
+        const audBtn = this._container.querySelector(`.sample-picker[data-layer-id="${this._expandedLayerId}"] [data-action="sample-audition"]`);
+        if (audBtn) audBtn.dataset.sampleId = sampleId;
+        // Redraw waveform thumbnail
+        const canvas = this._container.querySelector(`.sample-picker[data-layer-id="${this._expandedLayerId}"] .sample-picker-wf`);
+        if (canvas && this._sampleLibrary) {
+          canvas.dataset.sampleId = sampleId;
+          const peaks = this._sampleLibrary.getWaveformPeaks(sampleId);
+          if (peaks) this._drawPickerWaveform(canvas, peaks);
+          else {
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+          }
+        }
+      }
+    });
 
     // Pulse layer color swatch on step trigger
     bus.on('step:trigger', ({ layerId }) => {
@@ -21,10 +47,24 @@ export class LayerSidebar {
       }
     });
 
-    // Flash param values on mutation
+    // Track which layers were just mutated (to suppress re-render from layer:updated)
+    this._recentlyMutated = new Set();
+
+    // Update slider positions + flash param values on mutation
     bus.on('layer:mutated', ({ layerId }) => {
       const layerEl = this._container.querySelector(`[data-layer-id="${layerId}"]`);
       if (!layerEl) return;
+
+      // If this layer is expanded, update sliders in-place (no full re-render)
+      if (this._expandedLayerId === layerId) {
+        this._recentlyMutated.add(layerId);
+        // Clear the flag after a tick so layer:updated (which fires right after) skips re-render
+        setTimeout(() => this._recentlyMutated.delete(layerId), 50);
+        this._updateSlidersInPlace(layerId);
+        return;
+      }
+
+      // Collapsed view — just flash values
       const values = layerEl.querySelectorAll('.param-value');
       for (const v of values) {
         v.classList.add('mutated');
@@ -49,8 +89,11 @@ export class LayerSidebar {
     bus.on('layer:added', () => this._render());
     bus.on('layer:removed', () => this._render());
     bus.on('layer:updated', ({ layer }) => {
-      // Only full re-render if structure changed, otherwise update values in place
-      if (!this._container.querySelector(`[data-layer-id="${layer.id}"]`)) {
+      // Skip re-render if this update was triggered by a mutation we already handled in-place
+      if (this._recentlyMutated.has(layer.id)) return;
+      // Re-render if layer is missing OR if the expanded layer was updated (slider sync)
+      if (!this._container.querySelector(`[data-layer-id="${layer.id}"]`) ||
+          this._expandedLayerId === layer.id) {
         this._render();
       }
     });
@@ -67,6 +110,34 @@ export class LayerSidebar {
     if (this._expandedLayerId) this._render();
   }
 
+  setSampleLibrary(lib) {
+    this._sampleLibrary = lib;
+  }
+
+  _drawPickerWaveform(canvas, peaks) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#4af626';
+    ctx.globalAlpha = 0.6;
+    const barW = (w - (peaks.length - 1)) / peaks.length;
+    for (let i = 0; i < peaks.length; i++) {
+      const barH = peaks[i] * (h - 4);
+      ctx.fillRect(i * (barW + 1), (h - barH) / 2, barW, barH);
+    }
+  }
+
+  _drawPickerWaveforms() {
+    if (!this._sampleLibrary) return;
+    const canvases = this._container.querySelectorAll('.sample-picker-wf');
+    for (const canvas of canvases) {
+      const id = canvas.dataset.sampleId;
+      if (!id) continue;
+      const peaks = this._sampleLibrary.getWaveformPeaks(id);
+      if (peaks) this._drawPickerWaveform(canvas, peaks);
+    }
+  }
+
   _render() {
     const scene = this._scenes.getActiveScene();
     if (!scene) {
@@ -81,6 +152,7 @@ export class LayerSidebar {
     `;
 
     this._bind();
+    this._drawPickerWaveforms();
   }
 
   _renderLayer(layer) {
@@ -115,7 +187,7 @@ export class LayerSidebar {
     const preset = layer.voice?.preset || {};
     const adsr = preset.adsr || { a: 5, d: 120, s: 0.4, r: 200 };
     const filter = preset.filter || { type: 'lowpass', freq: 800, q: 2.0 };
-    const effect = preset.effect || { type: 'none' };
+    const effects = preset.effects || [];
 
     return `
       <div class="layer-detail">
@@ -151,13 +223,13 @@ export class LayerSidebar {
         <!-- Sample -->
         <div class="param-section">
           <div class="section-label">Sample</div>
-          <div class="param-row">
-            <label>sample</label>
-            <select data-layer-id="${layer.id}" data-action="sample-select">
-              ${(this._sampleList || []).map(id =>
-                `<option value="${id}" ${preset.sampleId === id ? 'selected' : ''}>${id}</option>`
-              ).join('')}
-            </select>
+          <div class="sample-picker" data-layer-id="${layer.id}">
+            <div class="sample-picker-display">
+              <canvas class="sample-picker-wf" width="44" height="22" data-sample-id="${escapeHtml(preset.sampleId || '')}"></canvas>
+              <span class="sample-picker-name">${escapeHtml(preset.sampleId || 'none')}</span>
+              <button class="sample-picker-audition" data-action="sample-audition" data-layer-id="${layer.id}" data-sample-id="${escapeHtml(preset.sampleId || '')}" title="Preview">&#9654;</button>
+              <button class="sample-picker-browse" data-action="sample-browse" data-layer-id="${layer.id}" title="Browse samples">&#8230;</button>
+            </div>
           </div>
           ${this._renderSlider(layer.id, 'sample-root', 'root', preset.rootNote ?? 60, 0, 127, '')}
           <div class="param-row">
@@ -207,26 +279,14 @@ export class LayerSidebar {
           ${this._renderSlider(layer.id, 'filter-q', 'Q', Math.round(filter.q * 10), 1, 200, '', false, 10)}
         </div>
 
-        <!-- Effect -->
+        <!-- Effects Chain -->
         <div class="param-section">
-          <div class="section-label">Effect</div>
-          <div class="param-row">
-            <label>type</label>
-            <select data-layer-id="${layer.id}" data-action="effect-type">
-              ${['none', 'delay', 'reverb'].map(t =>
-                `<option value="${t}" ${effect.type === t ? 'selected' : ''}>${t}</option>`
-              ).join('')}
-            </select>
+          <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+            <span>Effects</span>
+            <button class="transport-btn" style="font-size:9px;padding:2px 6px;margin:0" data-action="add-effect" data-layer-id="${layer.id}">+ Add</button>
           </div>
-          ${effect.type === 'delay' ? `
-            ${this._renderSlider(layer.id, 'effect-time', 'time', effect.time || 200, 10, 1000, 'ms')}
-            ${this._renderSlider(layer.id, 'effect-feedback', 'feedback', Math.round((effect.feedback || 0.3) * 100), 0, 95, '%')}
-            ${this._renderSlider(layer.id, 'effect-mix', 'mix', Math.round((effect.mix || 0.2) * 100), 0, 100, '%')}
-          ` : ''}
-          ${effect.type === 'reverb' ? `
-            ${this._renderSlider(layer.id, 'effect-decay', 'decay', Math.round((effect.decay || 1.5) * 10), 1, 50, 's', false, 10)}
-            ${this._renderSlider(layer.id, 'effect-mix', 'mix', Math.round((effect.mix || 0.3) * 100), 0, 100, '%')}
-          ` : ''}
+          ${effects.length === 0 ? '<div class="param-row" style="color:#555;font-size:11px">No effects</div>' : ''}
+          ${effects.map((fx, idx) => this._renderEffectUnit(layer.id, fx, idx, effects.length)).join('')}
         </div>
 
         <!-- Shuffle -->
@@ -328,6 +388,203 @@ export class LayerSidebar {
     `;
   }
 
+  _renderEffectUnit(layerId, fx, idx, total) {
+    const isBypassed = fx.bypassed || false;
+    const bypassClass = isBypassed ? 'active' : '';
+
+    return `
+      <div class="effect-unit ${isBypassed ? 'effect-bypassed' : ''}" data-effect-id="${fx.id}">
+        <div class="param-row" style="gap:2px">
+          <span style="color:#888;font-size:10px;min-width:14px">${idx + 1}</span>
+          <select data-layer-id="${layerId}" data-action="effect-type-change" data-effect-id="${fx.id}" style="flex:1">
+            ${['delay', 'reverb', 'distortion'].map(t =>
+              `<option value="${t}" ${fx.type === t ? 'selected' : ''}>${t}</option>`
+            ).join('')}
+          </select>
+          <button class="transport-btn" style="font-size:9px;padding:2px 4px" data-action="effect-move-up" data-layer-id="${layerId}" data-effect-id="${fx.id}" ${idx === 0 ? 'disabled' : ''} title="Move up">&uarr;</button>
+          <button class="transport-btn" style="font-size:9px;padding:2px 4px" data-action="effect-move-down" data-layer-id="${layerId}" data-effect-id="${fx.id}" ${idx === total - 1 ? 'disabled' : ''} title="Move down">&darr;</button>
+          <button class="transport-btn ${bypassClass}" style="font-size:9px;padding:2px 4px" data-action="effect-bypass" data-layer-id="${layerId}" data-effect-id="${fx.id}" title="Bypass">B</button>
+          <button class="transport-btn" style="font-size:9px;padding:2px 4px;color:var(--danger)" data-action="effect-remove" data-layer-id="${layerId}" data-effect-id="${fx.id}" title="Remove">&times;</button>
+        </div>
+        ${!isBypassed ? this._renderEffectParams(layerId, fx) : ''}
+      </div>
+    `;
+  }
+
+  _renderEffectParams(layerId, fx) {
+    if (fx.type === 'delay') {
+      return `
+        ${this._renderFxSlider(layerId, fx.id, 'time', 'time', fx.time || 200, 10, 1000, 'ms')}
+        ${this._renderFxSlider(layerId, fx.id, 'feedback', 'feedback', Math.round((fx.feedback ?? 0.3) * 100), 0, 95, '%')}
+        ${this._renderFxSlider(layerId, fx.id, 'mix', 'mix', Math.round((fx.mix ?? 20) ), 0, 100, '%')}
+      `;
+    }
+    if (fx.type === 'reverb') {
+      return `
+        ${this._renderFxSlider(layerId, fx.id, 'decay', 'decay', Math.round((fx.decay || 1.5) * 10), 1, 50, 's', 10)}
+        ${this._renderFxSlider(layerId, fx.id, 'mix', 'mix', Math.round((fx.mix ?? 30)), 0, 100, '%')}
+      `;
+    }
+    if (fx.type === 'distortion') {
+      return `
+        ${this._renderFxSlider(layerId, fx.id, 'drive', 'drive', fx.drive || 50, 0, 100, '%')}
+        ${this._renderFxSlider(layerId, fx.id, 'tone', 'tone', fx.tone || 4000, 200, 8000, 'Hz')}
+        ${this._renderFxSlider(layerId, fx.id, 'mix', 'mix', Math.round((fx.mix ?? 50)), 0, 100, '%')}
+      `;
+    }
+    return '';
+  }
+
+  _renderFxSlider(layerId, effectId, paramName, label, value, min, max, unit, divisor = 1) {
+    const displayVal = divisor > 1 ? (value / divisor).toFixed(1) : value;
+    return `
+      <div class="param-row">
+        <label>${label}</label>
+        <input type="range" class="param-slider" min="${min}" max="${max}" value="${value}"
+               data-layer-id="${layerId}" data-action="fx-param" data-effect-id="${effectId}" data-param-name="${paramName}"
+               ${divisor > 1 ? `data-divisor="${divisor}"` : ''}>
+        <span class="param-value">${displayVal}${unit ? '<small>' + unit + '</small>' : ''}</span>
+      </div>
+    `;
+  }
+
+  /**
+   * Update all sliders and param-value spans in-place for a mutated layer,
+   * animating slider thumbs smoothly via requestAnimationFrame.
+   */
+  _updateSlidersInPlace(layerId) {
+    const layer = this._scenes.getLayer(layerId);
+    if (!layer) return;
+
+    const layerEl = this._container.querySelector(`[data-layer-id="${layerId}"].layer-item`);
+    if (!layerEl) return;
+
+    const preset = layer.voice?.preset || {};
+    const adsr = preset.adsr || { a: 5, d: 120, s: 0.4, r: 200 };
+    const filter = preset.filter || { type: 'lowpass', freq: 800, q: 2.0 };
+    const effects = preset.effects || [];
+
+    const sliders = layerEl.querySelectorAll('.param-slider');
+
+    for (const slider of sliders) {
+      const action = slider.dataset.action;
+      const paramKey = slider.dataset.param;
+      const divisor = parseFloat(slider.dataset.divisor) || 1;
+      let newValue = null;
+      let displayText = null;
+
+      // Determine new value based on action type
+      if (action === 'stability') {
+        newValue = Math.round(layer.stability * 100);
+        displayText = newValue + '%';
+      } else if (action === 'shuffle') {
+        newValue = Math.round((layer.shuffle?.value ?? 0) * 100);
+        displayText = newValue + '%';
+      } else if (action === 'gen-param' && paramKey && layer.params?.[paramKey]) {
+        const param = layer.params[paramKey];
+        newValue = param.value;
+        const isFloat = param.step < 1;
+        displayText = isFloat ? param.value.toFixed(2) : String(param.value);
+      } else if (action === 'adsr-a') {
+        newValue = adsr.a; displayText = adsr.a + '<small>ms</small>';
+      } else if (action === 'adsr-d') {
+        newValue = adsr.d; displayText = adsr.d + '<small>ms</small>';
+      } else if (action === 'adsr-s') {
+        newValue = Math.round(adsr.s * 100); displayText = newValue + '<small>%</small>';
+      } else if (action === 'adsr-r') {
+        newValue = adsr.r; displayText = adsr.r + '<small>ms</small>';
+      } else if (action === 'filter-freq') {
+        newValue = filter.freq; displayText = filter.freq + '<small>Hz</small>';
+      } else if (action === 'filter-q') {
+        const realVal = filter.q;
+        newValue = Math.round(realVal * (divisor > 1 ? divisor : 1));
+        displayText = (divisor > 1 ? (newValue / divisor).toFixed(1) : realVal.toFixed(1));
+      } else if (action === 'fx-param') {
+        // Effect chain param sliders — look up by effect id and param name
+        const effectId = slider.dataset.effectId;
+        const paramName = slider.dataset.paramName;
+        const fx = effects.find(f => f.id === effectId);
+        if (fx && paramName) {
+          if (paramName === 'feedback') {
+            newValue = Math.round((fx.feedback ?? 0.3) * 100);
+            displayText = newValue + '<small>%</small>';
+          } else if (paramName === 'mix') {
+            newValue = Math.round(fx.mix ?? 20);
+            displayText = newValue + '<small>%</small>';
+          } else if (paramName === 'decay') {
+            const decayVal = fx.decay || 1.5;
+            newValue = Math.round(decayVal * (divisor > 1 ? divisor : 10));
+            displayText = (divisor > 1 ? (newValue / divisor).toFixed(1) : decayVal.toFixed(1)) + 's';
+          } else if (paramName === 'time') {
+            newValue = fx.time || 200;
+            displayText = newValue + '<small>ms</small>';
+          } else if (paramName === 'drive') {
+            newValue = fx.drive || 50;
+            displayText = newValue + '<small>%</small>';
+          } else if (paramName === 'tone') {
+            newValue = fx.tone || 4000;
+            displayText = newValue + '<small>Hz</small>';
+          }
+        }
+      } else if (action === 'melody-octaves') {
+        newValue = layer.melodicContext?.octaveRange || 1;
+        displayText = newValue + 'oct';
+      } else if (action === 'melody-interval') {
+        newValue = layer.melodicContext?.rules?.maxInterval?.value ?? 4;
+        displayText = String(newValue);
+      } else if (action === 'melody-gravity') {
+        newValue = Math.round((layer.melodicContext?.rules?.chordGravity?.value ?? 0.5) * 100);
+        displayText = newValue + '%';
+      } else if (action === 'melody-bias') {
+        newValue = Math.round(((layer.melodicContext?.rules?.directionBias?.value ?? 0) + 1) * 50);
+        displayText = String(newValue);
+      } else if (action === 'sample-root') {
+        newValue = preset.rootNote ?? 60;
+        displayText = String(newValue);
+      }
+
+      if (newValue === null) continue;
+
+      // Animate the slider value from current to new over ~300ms
+      const oldValue = parseFloat(slider.value);
+      const targetValue = newValue;
+
+      // Update the display text immediately with flash
+      const valueSpan = slider.parentElement?.querySelector('.param-value');
+      if (valueSpan && displayText !== null) {
+        if (displayText.includes('<')) {
+          valueSpan.innerHTML = displayText;
+        } else {
+          valueSpan.textContent = displayText;
+        }
+        valueSpan.classList.add('mutated');
+        setTimeout(() => valueSpan.classList.remove('mutated'), 300);
+      }
+
+      // If value hasn't changed, skip animation
+      if (oldValue === targetValue) continue;
+
+      // Animate slider thumb position
+      const duration = 300;
+      const startTime = performance.now();
+
+      const animate = (now) => {
+        const elapsed = now - startTime;
+        const t = Math.min(elapsed / duration, 1);
+        // ease-out quad
+        const eased = 1 - (1 - t) * (1 - t);
+        const current = oldValue + (targetValue - oldValue) * eased;
+        slider.value = current;
+        if (t < 1) {
+          requestAnimationFrame(animate);
+        } else {
+          slider.value = targetValue;
+        }
+      };
+      requestAnimationFrame(animate);
+    }
+  }
+
   _bind() {
     // Use event delegation on container
     this._container.onclick = (e) => {
@@ -362,8 +619,44 @@ export class LayerSidebar {
         }
         this._render();
       }
+      if (action === 'sample-browse' && layerId) {
+        e.stopPropagation();
+        this._bus.emit('sample-panel:toggle', {});
+      }
+      if (action === 'sample-audition' && layerId) {
+        e.stopPropagation();
+        const sampleId = el.dataset.sampleId;
+        if (sampleId && this._sampleLibrary) {
+          this._bus.emit('sample:audition-request', { sampleId });
+        }
+      }
       if (action === 'add-layer') {
         this._bus.emit('layer:add-request', {});
+      }
+      if (action === 'add-effect' && layerId) {
+        e.stopPropagation();
+        const effectId = 'fx_' + Date.now();
+        this._bus.emit('effect:add', { layerId, effect: { id: effectId, type: 'delay', time: 200, feedback: 0.3, mix: 20 } });
+      }
+      if (action === 'effect-remove' && layerId) {
+        e.stopPropagation();
+        const effectId = el.dataset.effectId;
+        this._bus.emit('effect:remove', { layerId, effectId });
+      }
+      if (action === 'effect-move-up' && layerId) {
+        e.stopPropagation();
+        const effectId = el.dataset.effectId;
+        this._bus.emit('effect:move', { layerId, effectId, direction: -1 });
+      }
+      if (action === 'effect-move-down' && layerId) {
+        e.stopPropagation();
+        const effectId = el.dataset.effectId;
+        this._bus.emit('effect:move', { layerId, effectId, direction: 1 });
+      }
+      if (action === 'effect-bypass' && layerId) {
+        e.stopPropagation();
+        const effectId = el.dataset.effectId;
+        this._bus.emit('effect:bypass', { layerId, effectId });
       }
       if (action === 'force-mutate' && layerId) {
         e.stopPropagation();
@@ -500,10 +793,36 @@ export class LayerSidebar {
       if (action === 'adsr-r') { preset.adsr.r = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
       if (action === 'filter-freq') { preset.filter.freq = val; if (valueSpan) valueSpan.innerHTML = val + '<small>Hz</small>'; }
       if (action === 'filter-q') { preset.filter.q = realVal; if (valueSpan) valueSpan.textContent = realVal.toFixed(1); }
-      if (action === 'effect-time') { preset.effect.time = val; if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>'; }
-      if (action === 'effect-feedback') { preset.effect.feedback = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
-      if (action === 'effect-decay') { preset.effect.decay = realVal; if (valueSpan) valueSpan.textContent = realVal.toFixed(1) + 's'; }
-      if (action === 'effect-mix') { preset.effect.mix = val / 100; if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>'; }
+
+      if (action === 'fx-param') {
+        const effectId = el.dataset.effectId;
+        const paramName = el.dataset.paramName;
+        const fx = preset.effects?.find(f => f.id === effectId);
+        if (fx && paramName) {
+          if (paramName === 'feedback') {
+            fx.feedback = val / 100;
+            if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>';
+          } else if (paramName === 'mix') {
+            fx.mix = val;
+            if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>';
+          } else if (paramName === 'decay') {
+            fx.decay = realVal;
+            if (valueSpan) valueSpan.textContent = realVal.toFixed(1) + 's';
+          } else if (paramName === 'time') {
+            fx.time = val;
+            if (valueSpan) valueSpan.innerHTML = val + '<small>ms</small>';
+          } else if (paramName === 'drive') {
+            fx.drive = val;
+            if (valueSpan) valueSpan.innerHTML = val + '<small>%</small>';
+          } else if (paramName === 'tone') {
+            fx.tone = val;
+            if (valueSpan) valueSpan.innerHTML = val + '<small>Hz</small>';
+          }
+          // Emit event for live update of individual effect
+          this._bus.emit('effect:param-changed', { layerId, effectId, params: { [paramName]: fx[paramName] } });
+          return;
+        }
+      }
 
       this._bus.emit('voice:param-changed', { layerId, preset });
     };
@@ -543,20 +862,12 @@ export class LayerSidebar {
 
       if (action === 'voice-mode') {
         if (el.value === 'sample') {
-          layer.voice = { mode: 'sample', preset: { sampleId: 'kick', rootNote: 60, loopMode: 'oneshot', adsr: { a: 0, d: 50, s: 1, r: 50 }, filter: { type: 'lowpass', freq: 20000, q: 1 }, effect: { type: 'none' } } };
+          layer.voice = { mode: 'sample', preset: { sampleId: 'kick', rootNote: 60, loopMode: 'oneshot', adsr: { a: 0, d: 50, s: 1, r: 50 }, filter: { type: 'lowpass', freq: 20000, q: 1 }, effects: [] } };
         } else {
-          layer.voice = { mode: 'compact', preset: { oscType: 'triangle', adsr: { a: 5, d: 120, s: 0.3, r: 200 }, filter: { type: 'lowpass', freq: 1200, q: 2 }, effect: { type: 'none' } } };
+          layer.voice = { mode: 'compact', preset: { oscType: 'triangle', adsr: { a: 5, d: 120, s: 0.3, r: 200 }, filter: { type: 'lowpass', freq: 1200, q: 2 }, effects: [] } };
         }
         this._bus.emit('voice:param-changed', { layerId, preset: layer.voice.preset });
         this._render();
-        return;
-      }
-
-      if (action === 'sample-select') {
-        if (layer.voice?.preset) {
-          layer.voice.preset.sampleId = el.value;
-          this._bus.emit('voice:param-changed', { layerId, preset: layer.voice.preset });
-        }
         return;
       }
 
@@ -574,16 +885,10 @@ export class LayerSidebar {
 
       if (action === 'voice-osc') { preset.oscType = el.value; }
       if (action === 'filter-type') { preset.filter.type = el.value; }
-      if (action === 'effect-type') {
-        if (el.value === 'none') {
-          preset.effect = { type: 'none' };
-        } else if (el.value === 'delay') {
-          preset.effect = { type: 'delay', time: 200, feedback: 0.3, mix: 0.2 };
-        } else if (el.value === 'reverb') {
-          preset.effect = { type: 'reverb', decay: 1.5, mix: 0.3 };
-        }
-        // Re-render to show/hide effect params
-        this._render();
+      if (action === 'effect-type-change') {
+        const effectId = el.dataset.effectId;
+        this._bus.emit('effect:type-change', { layerId, effectId, newType: el.value });
+        return; // handled by main.js, which will re-render
       }
 
       this._bus.emit('voice:param-changed', { layerId, preset });
