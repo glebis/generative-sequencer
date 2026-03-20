@@ -1,20 +1,18 @@
-// src/audio/mic-recorder.js
-
-const CODEC_PREFERENCE = [
-  'audio/webm;codecs=opus',
-  'audio/ogg;codecs=opus',
-  'audio/mp4',
-];
-
+/**
+ * MicRecorder — captures audio from microphone as raw PCM via Web Audio API.
+ * Uses ScriptProcessorNode to collect Float32Array samples directly,
+ * bypassing MediaRecorder + decodeAudioData (which fails on webm/opus in Chrome).
+ */
 export class MicRecorder {
   constructor(audioContext) {
     this._ctx = audioContext;
     this._stream = null;
-    this._recorder = null;
-    this._chunks = [];
-    this._analyser = null;
     this._source = null;
+    this._analyser = null;
+    this._processor = null;
     this._recording = false;
+    this._pcmChunks = []; // Float32Array[]
+    this._sampleRate = 0;
     this._autoStopTimer = null;
     this._waveformCallback = null;
     this._animFrame = null;
@@ -34,22 +32,28 @@ export class MicRecorder {
     const constraints = { audio: deviceId ? { deviceId: { exact: deviceId } } : true };
     this._stream = await navigator.mediaDevices.getUserMedia(constraints);
 
-    // Connect to analyser for waveform visualization (NOT to destination)
+    // Connect source → analyser (for waveform viz) + processor (for PCM capture)
     this._source = this._ctx.createMediaStreamSource(this._stream);
+    this._sampleRate = this._ctx.sampleRate;
+
     this._analyser = this._ctx.createAnalyser();
     this._analyser.fftSize = 256;
     this._source.connect(this._analyser);
 
-    // Select codec
-    const mimeType = this._selectCodec();
-
-    // Create MediaRecorder
-    this._chunks = [];
-    this._recorder = new MediaRecorder(this._stream, mimeType ? { mimeType } : undefined);
-    this._recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) this._chunks.push(e.data);
+    // ScriptProcessorNode to capture raw PCM (mono, channel 0)
+    // bufferSize 4096 = ~93ms at 44100Hz — good balance of latency vs overhead
+    this._processor = this._ctx.createScriptProcessor(4096, 1, 1);
+    this._pcmChunks = [];
+    this._processor.onaudioprocess = (e) => {
+      if (!this._recording) return;
+      // Copy input buffer (it gets reused)
+      const input = e.inputBuffer.getChannelData(0);
+      this._pcmChunks.push(new Float32Array(input));
     };
-    this._recorder.start(100); // collect every 100ms
+    this._source.connect(this._processor);
+    // Must connect processor to destination for it to fire (silent output)
+    this._processor.connect(this._ctx.destination);
+
     this._recording = true;
 
     // Start waveform animation
@@ -64,6 +68,7 @@ export class MicRecorder {
 
   async stop() {
     if (!this._recording) return null;
+    this._recording = false;
 
     if (this._autoStopTimer) {
       clearTimeout(this._autoStopTimer);
@@ -72,54 +77,37 @@ export class MicRecorder {
 
     this._stopWaveformLoop();
 
-    // Request final data before stopping to avoid empty chunks
-    return new Promise((resolve, reject) => {
-      const mimeType = this._recorder.mimeType;
-      this._recorder.onstop = async () => {
-        try {
-          if (this._chunks.length === 0) {
-            resolve(null);
-            return;
-          }
-          const blob = new Blob(this._chunks, { type: mimeType });
-          if (blob.size === 0) {
-            resolve(null);
-            return;
-          }
-          const arrayBuffer = await blob.arrayBuffer();
-          const audioBuffer = await this._ctx.decodeAudioData(arrayBuffer);
-          resolve(audioBuffer);
-        } catch (err) {
-          reject(err);
-        } finally {
-          this._cleanup();
-        }
-      };
-      // Request any pending data before stopping
-      if (this._recorder.state === 'recording' && this._recorder.requestData) {
-        this._recorder.requestData();
+    // Build AudioBuffer from collected PCM chunks
+    try {
+      if (this._pcmChunks.length === 0) {
+        this._cleanup();
+        return null;
       }
-      this._recorder.stop();
-      this._recording = false;
-    });
+
+      const totalLength = this._pcmChunks.reduce((sum, chunk) => sum + chunk.length, 0);
+      if (totalLength === 0) {
+        this._cleanup();
+        return null;
+      }
+
+      const audioBuffer = this._ctx.createBuffer(1, totalLength, this._sampleRate);
+      const output = audioBuffer.getChannelData(0);
+      let offset = 0;
+      for (const chunk of this._pcmChunks) {
+        output.set(chunk, offset);
+        offset += chunk.length;
+      }
+
+      this._cleanup();
+      return audioBuffer;
+    } catch (err) {
+      this._cleanup();
+      throw err;
+    }
   }
 
   onWaveformData(callback) {
     this._waveformCallback = callback;
-  }
-
-  getAnalyserData() {
-    if (!this._analyser) return null;
-    const data = new Uint8Array(this._analyser.frequencyBinCount);
-    this._analyser.getByteTimeDomainData(data);
-    return data;
-  }
-
-  _selectCodec() {
-    for (const codec of CODEC_PREFERENCE) {
-      if (MediaRecorder.isTypeSupported(codec)) return codec;
-    }
-    return null; // use browser default
   }
 
   _startWaveformLoop() {
@@ -143,13 +131,17 @@ export class MicRecorder {
   }
 
   _cleanup() {
+    if (this._processor) {
+      this._processor.disconnect();
+      this._processor.onaudioprocess = null;
+      this._processor = null;
+    }
     if (this._source) { this._source.disconnect(); this._source = null; }
-    if (this._analyser) { this._analyser = null; }
+    this._analyser = null;
     if (this._stream) {
       this._stream.getTracks().forEach(t => t.stop());
       this._stream = null;
     }
-    this._recorder = null;
-    this._chunks = [];
+    this._pcmChunks = [];
   }
 }

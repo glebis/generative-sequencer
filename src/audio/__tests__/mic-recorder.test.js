@@ -1,4 +1,3 @@
-// src/audio/__tests__/mic-recorder.test.js
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MicRecorder } from '../mic-recorder.js';
 
@@ -7,30 +6,42 @@ const mockStream = {
   getTracks: () => [{ stop: vi.fn() }],
 };
 
-const mockMediaRecorder = {
-  start: vi.fn(),
-  stop: vi.fn(),
-  ondataavailable: null,
-  onstop: null,
-  state: 'inactive',
-};
-
 beforeEach(() => {
   vi.restoreAllMocks();
-  const mockMediaDevices = {
-    getUserMedia: vi.fn().mockResolvedValue(mockStream),
-    enumerateDevices: vi.fn().mockResolvedValue([
-      { kind: 'audioinput', deviceId: 'mic1', label: 'Built-in Mic' },
-      { kind: 'audioinput', deviceId: 'mic2', label: 'USB Mic' },
-      { kind: 'videoinput', deviceId: 'cam1', label: 'Camera' },
-    ]),
-  };
-  vi.stubGlobal('navigator', { mediaDevices: mockMediaDevices });
-  vi.stubGlobal('requestAnimationFrame', vi.fn((cb) => setTimeout(cb, 0)));
-  vi.stubGlobal('cancelAnimationFrame', vi.fn((id) => clearTimeout(id)));
-  globalThis.MediaRecorder = vi.fn().mockImplementation(() => mockMediaRecorder);
-  globalThis.MediaRecorder.isTypeSupported = vi.fn().mockReturnValue(true);
+  vi.stubGlobal('navigator', {
+    mediaDevices: {
+      getUserMedia: vi.fn().mockResolvedValue(mockStream),
+      enumerateDevices: vi.fn().mockResolvedValue([
+        { kind: 'audioinput', deviceId: 'mic1', label: 'Built-in Mic' },
+        { kind: 'audioinput', deviceId: 'mic2', label: 'USB Mic' },
+        { kind: 'videoinput', deviceId: 'cam1', label: 'Camera' },
+      ]),
+    },
+  });
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
 });
+
+function mockAudioContext() {
+  return {
+    sampleRate: 44100,
+    destination: {},
+    createMediaStreamSource: vi.fn().mockReturnValue({ connect: vi.fn(), disconnect: vi.fn() }),
+    createAnalyser: vi.fn().mockReturnValue({ fftSize: 0, getByteTimeDomainData: vi.fn(), frequencyBinCount: 128 }),
+    createScriptProcessor: vi.fn().mockReturnValue({
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      onaudioprocess: null,
+    }),
+    createBuffer: vi.fn().mockImplementation((channels, length, sampleRate) => ({
+      numberOfChannels: channels,
+      length,
+      sampleRate,
+      duration: length / sampleRate,
+      getChannelData: () => new Float32Array(length),
+    })),
+  };
+}
 
 describe('MicRecorder', () => {
   describe('enumerateDevices', () => {
@@ -52,106 +63,76 @@ describe('MicRecorder', () => {
 
   describe('start', () => {
     it('requests mic with given deviceId', async () => {
-      const rec = new MicRecorder({
-        createMediaStreamSource: vi.fn().mockReturnValue({ connect: vi.fn() }),
-        createAnalyser: vi.fn().mockReturnValue({ fftSize: 0, getByteTimeDomainData: vi.fn() }),
-      });
+      const ctx = mockAudioContext();
+      const rec = new MicRecorder(ctx);
       await rec.start({ deviceId: 'mic1' });
       expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({
         audio: { deviceId: { exact: 'mic1' } },
       });
       expect(rec.isRecording).toBe(true);
     });
-  });
 
-  describe('codec selection', () => {
-    it('tries webm/opus first', async () => {
-      const rec = new MicRecorder({
-        createMediaStreamSource: vi.fn().mockReturnValue({ connect: vi.fn() }),
-        createAnalyser: vi.fn().mockReturnValue({ fftSize: 0, getByteTimeDomainData: vi.fn() }),
-      });
-      // isTypeSupported is already mocked to return true
+    it('creates ScriptProcessor for PCM capture', async () => {
+      const ctx = mockAudioContext();
+      const rec = new MicRecorder(ctx);
       await rec.start({});
-      expect(MediaRecorder.isTypeSupported).toHaveBeenCalledWith('audio/webm;codecs=opus');
+      expect(ctx.createScriptProcessor).toHaveBeenCalledWith(4096, 1, 1);
     });
   });
 
   describe('stop', () => {
     it('returns null when not recording', async () => {
-      const rec = new MicRecorder({});
+      const rec = new MicRecorder(mockAudioContext());
       const result = await rec.stop();
       expect(result).toBeNull();
     });
 
-    it('cleans up stream tracks on stop', async () => {
+    it('builds AudioBuffer from PCM chunks and cleans up', async () => {
       const stopTrack = vi.fn();
       const mockStreamLocal = { getTracks: () => [{ stop: stopTrack }] };
-      globalThis.navigator.mediaDevices.getUserMedia = vi.fn().mockResolvedValue(mockStreamLocal);
-
-      const fakeAudioBuffer = { duration: 1.0 };
-      const mockCtx = {
-        createMediaStreamSource: vi.fn().mockReturnValue({ connect: vi.fn(), disconnect: vi.fn() }),
-        createAnalyser: vi.fn().mockReturnValue({ fftSize: 0, getByteTimeDomainData: vi.fn(), frequencyBinCount: 128 }),
-        decodeAudioData: vi.fn().mockResolvedValue(fakeAudioBuffer),
-      };
-
-      // Simulate MediaRecorder that fires onstop when stop() is called
-      let recorderInstance;
-      globalThis.MediaRecorder = vi.fn().mockImplementation((stream, opts) => {
-        recorderInstance = {
-          start: vi.fn().mockImplementation(function() {
-            // Simulate data available after start
-            setTimeout(() => {
-              if (this.ondataavailable) this.ondataavailable({ data: { size: 100 } });
-            }, 0);
-          }),
-          stop: vi.fn().mockImplementation(function() {
-            this.state = 'inactive';
-            if (this.onstop) setTimeout(() => this.onstop(), 0);
-          }),
-          requestData: vi.fn(),
-          ondataavailable: null,
-          onstop: null,
-          state: 'recording',
-          mimeType: 'audio/webm;codecs=opus',
-        };
-        return recorderInstance;
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia: vi.fn().mockResolvedValue(mockStreamLocal),
+          enumerateDevices: vi.fn().mockResolvedValue([]),
+        },
       });
-      globalThis.MediaRecorder.isTypeSupported = vi.fn().mockReturnValue(true);
-      globalThis.Blob = class { constructor() { this.size = 100; } arrayBuffer() { return Promise.resolve(new ArrayBuffer(8)); } };
 
-      const rec = new MicRecorder(mockCtx);
+      const ctx = mockAudioContext();
+      const rec = new MicRecorder(ctx);
       await rec.start({});
-      expect(rec.isRecording).toBe(true);
+
+      // Simulate audio data arriving via ScriptProcessor
+      const processor = ctx.createScriptProcessor.mock.results[0].value;
+      const fakeInput = new Float32Array([0.1, 0.2, 0.3, 0.4]);
+      processor.onaudioprocess({
+        inputBuffer: { getChannelData: () => fakeInput },
+      });
+      processor.onaudioprocess({
+        inputBuffer: { getChannelData: () => new Float32Array([0.5, 0.6]) },
+      });
 
       const buffer = await rec.stop();
+      expect(buffer).not.toBeNull();
+      expect(ctx.createBuffer).toHaveBeenCalledWith(1, 6, 44100);
+      expect(buffer.duration).toBeCloseTo(6 / 44100, 5);
       expect(rec.isRecording).toBe(false);
       expect(stopTrack).toHaveBeenCalled();
-      expect(buffer).toBe(fakeAudioBuffer);
+    });
+
+    it('returns null when no audio data collected', async () => {
+      const ctx = mockAudioContext();
+      const rec = new MicRecorder(ctx);
+      await rec.start({});
+      const buffer = await rec.stop();
+      expect(buffer).toBeNull();
     });
   });
 
   describe('bar-synced auto-stop', () => {
     it('sets a timeout based on bars and bpm', async () => {
       vi.useFakeTimers();
-      const mockCtx = {
-        createMediaStreamSource: vi.fn().mockReturnValue({ connect: vi.fn(), disconnect: vi.fn() }),
-        createAnalyser: vi.fn().mockReturnValue({ fftSize: 0, getByteTimeDomainData: vi.fn(), frequencyBinCount: 128 }),
-        decodeAudioData: vi.fn().mockResolvedValue({ duration: 2.0 }),
-      };
-
-      let recorderInstance;
-      globalThis.MediaRecorder = vi.fn().mockImplementation(() => {
-        recorderInstance = {
-          start: vi.fn(), stop: vi.fn().mockImplementation(function() { if (this.onstop) setTimeout(() => this.onstop(), 0); }),
-          ondataavailable: null, onstop: null, state: 'recording', mimeType: 'audio/webm',
-        };
-        return recorderInstance;
-      });
-      globalThis.MediaRecorder.isTypeSupported = vi.fn().mockReturnValue(true);
-      globalThis.Blob = class { arrayBuffer() { return Promise.resolve(new ArrayBuffer(0)); } };
-
-      const rec = new MicRecorder(mockCtx);
+      const ctx = mockAudioContext();
+      const rec = new MicRecorder(ctx);
       const stopSpy = vi.spyOn(rec, 'stop');
       await rec.start({ bars: 2, bpm: 120 });
 
