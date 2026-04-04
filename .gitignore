@@ -12,7 +12,6 @@ dist-server/
 
 # Claude Code / dev tool artifacts
 .claude/
-.beads/
 .enzyme/
 .enzyme-embeddings/
 .superpowers/
