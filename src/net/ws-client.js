@@ -14,7 +14,11 @@ export class WSClient {
       try {
         const msg = JSON.parse(event.data);
         const cb = this._pendingCallbacks.get(msg.requestId);
-        if (!cb) return;
+        if (!cb) {
+          // Forward unhandled messages (e.g. external-input) to the bus
+          this._bus.emit('ws:message', msg);
+          return;
+        }
 
         if (msg.type === 'stream' && cb.onStream) cb.onStream(msg.token);
         if (msg.type === 'complete') {

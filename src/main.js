@@ -21,6 +21,9 @@ import { mutateParams } from './core/mutation-engine.js';
 import { parseChordString } from './core/chord-utils.js';
 import { createDefaultMelodicContext } from './core/melodic-context.js';
 import { SamplePanel } from './ui/sample-panel.js';
+import { InputReceiver } from './net/input-receiver.js';
+import { ModMatrix } from './core/mod-matrix.js';
+import { ModMatrixPanel } from './ui/mod-matrix-panel.js';
 
 // --- Init (HMR-safe: persist core state on window) ---
 if (!window.__seq) {
@@ -33,6 +36,8 @@ if (!window.__seq) {
   window.__seq.loopEngine = new LoopEngine(bus, window.__seq.synthCore, window.__seq.registry);
   window.__seq.presetManager = new PresetManager(bus);
   window.__seq.presetManager.registerBuiltIn(builtInPresets);
+  window.__seq.inputReceiver = new InputReceiver(bus);
+  window.__seq.modMatrix = new ModMatrix(bus);
 }
 
 const { sceneManager, registry, synthCore, loopEngine, presetManager, sampleLibrary } = window.__seq;
@@ -200,6 +205,11 @@ document.addEventListener('keydown', (e) => {
         bus.emit('layer:select', { layerId: scene.layers[idx].id });
       }
     }
+  }
+
+  // X key: toggle mod matrix panel
+  if (e.key === 'x' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+    bus.emit('mod-matrix:toggle');
   }
 
   // M key: mute/unmute currently selected layer
@@ -705,3 +715,49 @@ renderer.setScene(activeScene);
 renderer.start();
 
 wsClient.connect(`${wsProtocol}//${location.host}/ws`);
+
+// --- External Input + Mod Matrix ---
+const { inputReceiver, modMatrix } = window.__seq;
+
+// Start listening for BroadcastChannel messages (same-device controller)
+inputReceiver.startBroadcastChannel();
+// Register the phone-accel channel
+inputReceiver.registerChannel('phone-accel');
+
+// Route WS external-input messages to InputReceiver
+bus.on('ws:message', (msg) => {
+  if (msg.type === 'external-input') {
+    inputReceiver.handleMessage(msg);
+  }
+});
+
+// Mod matrix panel UI
+if (!window.__seqModPanel) {
+  window.__seqModPanel = new ModMatrixPanel(bus, modMatrix, sceneManager, registry);
+}
+
+// Handle mod:update — apply values to layer params silently (no layer:updated to avoid 60Hz DOM rebuilds)
+bus.on('mod:update', ({ targetPath, value }) => {
+  const scene = sceneManager.getActiveScene();
+  if (!scene) return;
+
+  const parts = targetPath.split('.');
+  if (parts[0] !== 'layers' || parts.length < 3) return;
+
+  const layerIndex = parseInt(parts[1]);
+  const layer = scene.layers[layerIndex];
+  if (!layer) return;
+
+  if (parts[2] === 'stability') {
+    layer.stability = Math.max(0, Math.min(1, value));
+  } else if (parts[2] === 'params' && parts[3]) {
+    const paramKey = parts[3];
+    const param = layer.params[paramKey];
+    if (param && typeof param === 'object' && 'value' in param) {
+      const clamped = Math.max(param.min, Math.min(param.max, value));
+      const snapped = Math.round(clamped / param.step) * param.step;
+      param.value = snapped;
+      layer._cachedSteps = generateLayerSteps(layer, scene, registry, Date.now());
+    }
+  }
+});

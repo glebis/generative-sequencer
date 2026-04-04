@@ -171,9 +171,10 @@ export class ContextActions {
       const canvas = this._renderer._canvas;
       const cx = canvas.clientWidth / 2;
       const cy = canvas.clientHeight / 2;
+      const maxRings = 12;
+      const layers = scene.layers.slice(0, maxRings);
       const maxRadius = Math.min(cx, cy) * 0.85;
-      const minRadius = maxRadius * 0.25;
-      const layers = scene.layers.slice(0, 4);
+      const minRadius = maxRadius * (layers.length <= 4 ? 0.25 : 0.15);
       const ringSpacing = layers.length > 1 ? (maxRadius - minRadius) / (layers.length - 1) : 0;
 
       // Pre-group buttons by layerId to avoid O(n^2)

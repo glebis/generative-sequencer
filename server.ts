@@ -1,7 +1,9 @@
 import express from 'express';
 import { createServer } from 'http';
+import { createServer as createHttpsServer } from 'https';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
+import { query } from '@anthropic-ai/claude-agent-sdk';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -28,14 +30,60 @@ try {
 
 const apiKey = process.env.ANTHROPIC_API_KEY?.trim() || '';
 
-// Lazy-init Anthropic client
-let _anthropic: any = null;
-async function getAnthropic() {
-  if (_anthropic) return _anthropic;
-  if (!apiKey) return null;
-  const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  _anthropic = new Anthropic({ apiKey });
-  return _anthropic;
+// Agent SDK query helper — works with subscription (no key) or BYOK (key present)
+async function agentQuery(systemPrompt: string, userPrompt: string): Promise<string> {
+  // Combine system instructions into the prompt since Agent SDK's systemPrompt
+  // may be overridden by the SDK's own system prompt
+  const fullPrompt = `${systemPrompt}\n\n---\n\nUser request: ${userPrompt}`;
+  let resultText = '';
+  const TIMEOUT_MS = 120_000;
+  const t0 = Date.now();
+  const elapsed = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+  const abortController = new AbortController();
+  const timeout = setTimeout(() => abortController.abort(), TIMEOUT_MS);
+
+  try {
+    for await (const message of query({
+      prompt: fullPrompt,
+      options: {
+        model: 'claude-sonnet-4-6',
+        maxTurns: 1,
+        allowedTools: [],
+        permissionMode: 'dontAsk',
+        ...(apiKey ? { env: { ANTHROPIC_API_KEY: apiKey } } : {}),
+      },
+    })) {
+      if (abortController.signal.aborted) throw new Error(`Generation timed out after ${TIMEOUT_MS / 1000}s`);
+      if ('result' in message) {
+        resultText = message.result;
+        process.stdout.write(`\r\x1b[K[${elapsed()}] result received (${resultText.length} chars)\n`);
+      } else {
+        const label = message.type + ('subtype' in message ? `:${(message as any).subtype}` : '');
+        process.stdout.write(`\r\x1b[K[${elapsed()}] ${label}`);
+      }
+    }
+    process.stdout.write(`\r\x1b[K[${elapsed()}] done\n`);
+  } finally {
+    clearTimeout(timeout);
+  }
+  return resultText;
+}
+
+// Strip markdown fences from response, preserving full content inside
+function stripFences(text: string): string {
+  // Extract content from fenced block (greedy — captures everything between first and last fence)
+  const fenceMatch = text.match(/```(?:json|javascript|js)?\s*\n([\s\S]+)\n```/i);
+  if (fenceMatch) return fenceMatch[1].trim();
+  return text.trim();
+}
+
+// Extract JSON from response that may contain surrounding text
+function extractJson(text: string): string {
+  const stripped = stripFences(text);
+  // Find the outermost JSON object or array
+  const jsonMatch = stripped.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+  if (jsonMatch) return jsonMatch[1].trim();
+  return stripped;
 }
 
 async function main() {
@@ -80,7 +128,20 @@ async function main() {
 
   // --- HTTP + WS Server ---
 
-  const server = createServer(app);
+  // Generate self-signed cert for HTTPS (needed for wss:// from phone controller)
+  const { execSync } = await import('child_process');
+  const certDir = path.join(__dirname, '.certs');
+  if (!fs.existsSync(certDir)) fs.mkdirSync(certDir);
+  const keyPath = path.join(certDir, 'key.pem');
+  const certPath = path.join(certDir, 'cert.pem');
+  if (!fs.existsSync(keyPath)) {
+    execSync(`openssl req -x509 -newkey rsa:2048 -keyout ${keyPath} -out ${certPath} -days 365 -nodes -subj "/CN=localhost"`, { stdio: 'ignore' });
+  }
+
+  const server = createHttpsServer({
+    key: fs.readFileSync(keyPath),
+    cert: fs.readFileSync(certPath),
+  }, app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
   wss.on('connection', (ws: WebSocket) => {
@@ -91,6 +152,14 @@ async function main() {
         const msg = JSON.parse(raw.toString());
         if (msg.type === 'generate') {
           await handleGenerate(ws, msg);
+        } else if (msg.type === 'external-input') {
+          // Broadcast to all other connected clients
+          const data = raw.toString();
+          for (const client of wss.clients) {
+            if (client !== ws && client.readyState === WebSocket.OPEN) {
+              client.send(data);
+            }
+          }
         }
       } catch (err: any) {
         ws.send(JSON.stringify({ type: 'error', error: err.message }));
@@ -99,185 +168,57 @@ async function main() {
   });
 
   server.listen(PORT, () => {
-    console.log(`Generative Sequencer running at http://localhost:${PORT}`);
+    console.log(`Generative Sequencer running at https://localhost:${PORT}`);
     if (apiKey) {
-      console.log('  API key: configured (AI generation enabled)');
+      console.log('  Mode: BYOK (pay per token)');
     } else {
-      console.log('  No API key — Cmd+K uses local pattern presets');
-      console.log('  Add ANTHROPIC_API_KEY=sk-... to .env file to enable AI generation');
+      console.log('  Mode: subscription (Claude Agent SDK)');
     }
   });
 }
 
-// --- Agent Integration ---
+// --- Agent Integration (Claude Agent SDK) ---
 
 async function handleGenerate(ws: WebSocket, msg: { requestId: string; prompt: string; context?: any }) {
-  const { requestId, prompt, context } = msg;
+  const { requestId, prompt } = msg;
 
   try {
-    const client = await getAnthropic();
-
-    if (!client) {
-      ws.send(JSON.stringify({ type: 'stream', requestId, token: '[offline mode] Generating from keywords...' }));
-      const result = generateLocalPattern(prompt);
-      ws.send(JSON.stringify({ type: 'complete', requestId, result }));
-      return;
-    }
-
     const isSimple = isSimpleRequest(prompt);
     const systemPrompt = isSimple ? PATTERN_SYSTEM_PROMPT : MODULE_SYSTEM_PROMPT;
-    const maxTokens = isSimple ? 1024 : 4096;
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    ws.send(JSON.stringify({ type: 'stream', requestId, token: 'Generating...' }));
 
-    try {
-      let fullText = '';
-      const stream = client.messages.stream({
-        model: 'claude-sonnet-4-6',
-        max_tokens: maxTokens,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: prompt }],
-      }, { signal: controller.signal });
+    const rawText = await agentQuery(systemPrompt, prompt);
 
-      stream.on('text', (text: string) => {
-        fullText += text;
-        try { ws.send(JSON.stringify({ type: 'stream', requestId, token: text })); } catch (_) {}
-      });
-
-      await stream.finalMessage();
-
-      let result;
-      if (isSimple) {
-        result = JSON.parse(fullText);
-      } else {
-        // Code generation — write file
-        const isVoice = /voice|synth|sound|tone|pad|lead|bass sound/i.test(prompt);
-        const type = isVoice ? 'voice' : 'generator';
-        const dir = type === 'voice' ? 'modules/voices' : 'modules/generators';
-        const idMatch = fullText.match(/id:\s*['"]([^'"]+)['"]/);
-        const moduleId = sanitizeModuleId(idMatch ? idMatch[1] : `gen-${Date.now()}`);
-        const filename = `${moduleId}.js`;
-        const filePath = path.join(__dirname, dir, filename);
-        const resolvedPath = path.resolve(filePath);
-        const modulesDir = path.resolve(path.join(__dirname, dir));
-        if (!resolvedPath.startsWith(modulesDir)) {
-          throw new Error('Invalid module path');
-        }
-        fs.mkdirSync(path.join(__dirname, dir), { recursive: true });
-        fs.writeFileSync(filePath, fullText, 'utf-8');
-        result = { moduleId, path: `/${dir}/${filename}`, type };
+    let result;
+    if (isSimple) {
+      result = JSON.parse(extractJson(rawText));
+    } else {
+      // Code generation — write file
+      const isVoice = /voice|synth|sound|tone|pad|lead|bass sound/i.test(prompt);
+      const type = isVoice ? 'voice' : 'generator';
+      const dir = type === 'voice' ? 'modules/voices' : 'modules/generators';
+      const code = stripFences(rawText);
+      const idMatch = code.match(/id:\s*['"]([^'"]+)['"]/);
+      const moduleId = sanitizeModuleId(idMatch ? idMatch[1] : `gen-${Date.now()}`);
+      const filename = `${moduleId}.js`;
+      const filePath = path.join(__dirname, dir, filename);
+      const resolvedPath = path.resolve(filePath);
+      const modulesDir = path.resolve(path.join(__dirname, dir));
+      if (!resolvedPath.startsWith(modulesDir)) {
+        throw new Error('Invalid module path');
       }
-
-      ws.send(JSON.stringify({ type: 'complete', requestId, result }));
-    } finally {
-      clearTimeout(timeout);
+      fs.mkdirSync(path.join(__dirname, dir), { recursive: true });
+      fs.writeFileSync(filePath, code, 'utf-8');
+      result = { moduleId, path: `/${dir}/${filename}`, type };
     }
+
+    ws.send(JSON.stringify({ type: 'complete', requestId, result }));
   } catch (err: any) {
-    const message = err.name === 'AbortError'
-      ? 'Generation timed out after 30s'
-      : err.message;
-    ws.send(JSON.stringify({ type: 'error', requestId, error: message }));
+    ws.send(JSON.stringify({ type: 'error', requestId, error: err.message }));
   }
 }
 
-// --- Local fallback (no API key) ---
-
-function generateLocalPattern(prompt: string) {
-  const lower = prompt.toLowerCase();
-
-  // Parse numbers from prompt
-  const nums = prompt.match(/\d+/g)?.map(Number) || [];
-  const steps = nums.find(n => n >= 4 && n <= 64) || 16;
-  const pulses = nums.find(n => n >= 1 && n <= steps && n !== steps) || Math.ceil(steps * 0.3);
-
-  // Detect instrument/character for voice preset
-  let generatorId = 'euclidean';
-  let oscType = 'triangle';
-  let note = 60;
-  let filterFreq = 800;
-  let adsr = { a: 5, d: 120, s: 0.3, r: 200 };
-
-  if (/kick|bass drum|low drum/i.test(lower)) {
-    oscType = 'sine'; note = 36; filterFreq = 200;
-    adsr = { a: 2, d: 200, s: 0.1, r: 100 };
-  } else if (/bass|sub|low/i.test(lower)) {
-    oscType = 'triangle'; note = 36; filterFreq = 400;
-    adsr = { a: 5, d: 300, s: 0.5, r: 200 };
-  } else if (/hat|hi-?hat|cymbal|tick|click/i.test(lower)) {
-    oscType = 'square'; note = 84; filterFreq = 6000;
-    adsr = { a: 1, d: 30, s: 0, r: 30 };
-  } else if (/snare|clap|rim|crack/i.test(lower)) {
-    oscType = 'sawtooth'; note = 72; filterFreq = 3000;
-    adsr = { a: 1, d: 80, s: 0, r: 60 };
-  } else if (/bell|chime|metallic|ring/i.test(lower)) {
-    oscType = 'sine'; note = 72; filterFreq = 4000;
-    adsr = { a: 2, d: 800, s: 0.2, r: 500 };
-  } else if (/noise|pink|white|texture|hiss/i.test(lower)) {
-    oscType = 'sawtooth'; note = 96; filterFreq = 8000;
-    adsr = { a: 1, d: 15, s: 0, r: 10 };
-    generatorId = 'probabilistic';
-  } else if (/pad|ambient|drone|wash|atmo/i.test(lower)) {
-    oscType = 'sawtooth'; note = 48; filterFreq = 600;
-    adsr = { a: 200, d: 500, s: 0.6, r: 1000 };
-  } else if (/pluck|string|pizz/i.test(lower)) {
-    oscType = 'triangle'; note = 60; filterFreq = 2000;
-    adsr = { a: 2, d: 150, s: 0.1, r: 100 };
-  } else if (/lead|melody|synth/i.test(lower)) {
-    oscType = 'sawtooth'; note = 60; filterFreq = 1500;
-    adsr = { a: 5, d: 100, s: 0.5, r: 150 };
-  } else if (/pulse|blip|beep/i.test(lower)) {
-    oscType = 'square'; note = 72; filterFreq = 2000;
-    adsr = { a: 1, d: 40, s: 0, r: 30 };
-  }
-
-  // Choose generator (noise detection above may have already set it)
-  if (generatorId === 'euclidean') {
-    if (/random|prob|chance|scatter|noise|texture|sparse|generative/i.test(lower)) {
-      generatorId = 'probabilistic';
-    } else if (/pattern|sequence|manual|step/i.test(lower)) {
-      generatorId = 'step-sequencer';
-    }
-  }
-
-  const baseResult: any = {
-    generatorId,
-    voicePreset: {
-      oscType,
-      adsr,
-      filter: { type: 'lowpass' as const, freq: filterFreq, q: 2.0 },
-      effect: { type: 'delay' as const, time: 150, feedback: 0.2, mix: 0.15 },
-    },
-  };
-
-  if (generatorId === 'euclidean') {
-    baseResult.params = {
-      steps: { value: steps, min: 1, max: 256, step: 1, mutatable: false },
-      pulses: { value: pulses, min: 0, max: 64, step: 1, mutatable: true, drift: 0.1 },
-      rotation: { value: 0, min: 0, max: 255, step: 1, mutatable: true, drift: 0.3 },
-      note: { value: note, min: 0, max: 127, step: 1, mutatable: true, drift: 0.05 },
-      velocity: { value: 100, min: 1, max: 127, step: 1, mutatable: true, drift: 0.05 },
-    };
-  } else if (generatorId === 'probabilistic') {
-    baseResult.params = {
-      steps: { value: steps, min: 1, max: 256, step: 1, mutatable: false },
-      density: { value: 0.5, min: 0, max: 1, step: 0.01, mutatable: true, drift: 0.15 },
-      note: { value: note, min: 0, max: 127, step: 1, mutatable: true, drift: 0.05 },
-      velocity: { value: 100, min: 1, max: 127, step: 1, mutatable: true, drift: 0.05 },
-      seed: { value: Math.floor(Math.random() * 9999) + 1, min: 1, max: 9999, step: 1, mutatable: true, drift: 0.5 },
-    };
-  } else {
-    const positions = Array.from({ length: pulses }, (_, i) => Math.floor(i * steps / pulses));
-    baseResult.params = {
-      steps: { value: steps, min: 1, max: 256, step: 1, mutatable: false },
-      pattern: { value: positions.join(','), min: 0, max: 0, step: 1, mutatable: false },
-      note: { value: note, min: 0, max: 127, step: 1, mutatable: true, drift: 0.05 },
-      velocity: { value: 100, min: 1, max: 127, step: 1, mutatable: true, drift: 0.05 },
-    };
-  }
-
-  return baseResult;
-}
 
 function isSimpleRequest(prompt: string): boolean {
   const simplePatterns = [
@@ -306,26 +247,9 @@ Voice presets:
 
 Return ONLY valid JSON, no markdown fences.`;
 
-async function generatePatternConfig(prompt: string, generatorId?: string): Promise<any> {
-  const client = await getAnthropic();
-  if (!client) return generateLocalPattern(prompt);
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
-
-  try {
-    const response = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 1024,
-      system: PATTERN_SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: prompt }],
-    }, { signal: controller.signal });
-
-    const text = response.content[0].type === 'text' ? response.content[0].text : '';
-    return JSON.parse(text);
-  } finally {
-    clearTimeout(timeout);
-  }
+async function generatePatternConfig(prompt: string, _generatorId?: string): Promise<any> {
+  const raw = await agentQuery(PATTERN_SYSTEM_PROMPT, prompt);
+  return JSON.parse(extractJson(raw));
 }
 
 const MODULE_SYSTEM_PROMPT = `You are a Web Audio synthesis module generator. Generate a single ES module file.
@@ -340,28 +264,9 @@ For voices, export default an object with:
 Use Web Audio API only. No external imports. The module must be self-contained.
 Return ONLY the JavaScript code, no markdown fences.`;
 
-async function generateModuleCode(prompt: string, context?: any): Promise<any> {
-  const client = await getAnthropic();
-  if (!client) {
-    return { error: 'No ANTHROPIC_API_KEY set. Code generation requires an API key.' };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
-
-  let code: string;
-  try {
-    const response = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 4096,
-      system: MODULE_SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: prompt }],
-    }, { signal: controller.signal });
-
-    code = response.content[0].type === 'text' ? response.content[0].text : '';
-  } finally {
-    clearTimeout(timeout);
-  }
+async function generateModuleCode(prompt: string, _context?: any): Promise<any> {
+  const raw = await agentQuery(MODULE_SYSTEM_PROMPT, prompt);
+  const code = stripFences(raw);
 
   const isVoice = /voice|synth|sound|tone|pad|lead|bass sound/i.test(prompt);
   const type = isVoice ? 'voice' : 'generator';

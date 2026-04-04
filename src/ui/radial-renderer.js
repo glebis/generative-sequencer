@@ -172,22 +172,16 @@ export class RadialRenderer {
       return;
     }
 
-    const layers = this._scene.layers;
-    const maxRings = 4;
-    const visibleLayers = layers.slice(0, maxRings);
-    const maxRadius = Math.min(cx, cy) * 0.85;
-    const minRadius = maxRadius * 0.25;
-    const ringSpacing = visibleLayers.length > 1
-      ? (maxRadius - minRadius) / (visibleLayers.length - 1)
-      : 0;
+    const layout = this._ringLayout(cx, cy);
+    const visibleLayers = layout.layers;
 
     // Playhead (drawn BEFORE rings so dots render on top)
     const angle = this._loop.getPlayheadAngle() * Math.PI * 2 - Math.PI / 2;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(
-      cx + Math.cos(angle) * (maxRadius + 20),
-      cy + Math.sin(angle) * (maxRadius + 20)
+      cx + Math.cos(angle) * (layout.maxRadius + 20),
+      cy + Math.sin(angle) * (layout.maxRadius + 20)
     );
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
     ctx.lineWidth = 1;
@@ -202,9 +196,7 @@ export class RadialRenderer {
     // Draw rings (on top of playhead)
     for (let i = 0; i < visibleLayers.length; i++) {
       const layer = visibleLayers[i];
-      const radius = visibleLayers.length === 1
-        ? (minRadius + maxRadius) / 2
-        : minRadius + i * ringSpacing;
+      const radius = this._ringRadius(layout, i);
 
       if (this._editMode && this._editMode.layerId === layer.id) {
         this._drawRingEditMode(ctx, cx, cy, radius, layer);
@@ -456,6 +448,26 @@ export class RadialRenderer {
     ctx.fillText('Cmd+K to add a layer', cx, cy);
   }
 
+  /** Compute ring layout: returns { layers, maxRadius, minRadius, ringSpacing } */
+  _ringLayout(cx, cy) {
+    const maxRings = 12;
+    const layers = (this._scene?.layers || []).slice(0, maxRings);
+    const maxRadius = Math.min(cx, cy) * 0.85;
+    const minRadius = maxRadius * (layers.length <= 4 ? 0.25 : 0.15);
+    const ringSpacing = layers.length > 1
+      ? (maxRadius - minRadius) / (layers.length - 1)
+      : 0;
+    return { layers, maxRadius, minRadius, ringSpacing };
+  }
+
+  /** Get the base radius for a layer at a given index within the ring layout */
+  _ringRadius(layout, index) {
+    if (layout.layers.length === 1) {
+      return (layout.minRadius + layout.maxRadius) / 2;
+    }
+    return layout.minRadius + index * layout.ringSpacing;
+  }
+
   _colorWithAlpha(hex, alpha) {
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
@@ -473,12 +485,9 @@ export class RadialRenderer {
     const steps = layer.params.steps?.value || 16;
 
     // Get the ring's base radius (same calculation as in _draw)
-    const layers = this._scene.layers.slice(0, 4);
-    const maxRadius = Math.min(cx, cy) * 0.85;
-    const minRadius = maxRadius * 0.25;
-    const ringSpacing = layers.length > 1 ? (maxRadius - minRadius) / (layers.length - 1) : 0;
-    const layerIdx = layers.findIndex(l => l.id === layer.id);
-    const baseRadius = layers.length === 1 ? (minRadius + maxRadius) / 2 : minRadius + layerIdx * ringSpacing;
+    const layout = this._ringLayout(cx, cy);
+    const layerIdx = layout.layers.findIndex(l => l.id === layer.id);
+    const baseRadius = this._ringRadius(layout, layerIdx);
     const radius = baseRadius * 1.2;
 
     for (let i = 0; i < steps; i++) {
@@ -506,12 +515,9 @@ export class RadialRenderer {
     const dist = Math.sqrt((mx - cx) ** 2 + (my - cy) ** 2);
 
     // Get ring radius
-    const layers = this._scene.layers.slice(0, 4);
-    const maxRadius = Math.min(cx, cy) * 0.85;
-    const minRadius = maxRadius * 0.25;
-    const ringSpacing = layers.length > 1 ? (maxRadius - minRadius) / (layers.length - 1) : 0;
-    const layerIdx = layers.findIndex(l => l.id === layer.id);
-    const baseRadius = layers.length === 1 ? (minRadius + maxRadius) / 2 : minRadius + layerIdx * ringSpacing;
+    const layout = this._ringLayout(cx, cy);
+    const layerIdx = layout.layers.findIndex(l => l.id === layer.id);
+    const baseRadius = this._ringRadius(layout, layerIdx);
     const radius = baseRadius * 1.2;
     const editRange = radius * 0.3;
 
@@ -535,20 +541,16 @@ export class RadialRenderer {
     const cy = this._height / 2;
     const dist = Math.sqrt((canvasX - cx) ** 2 + (canvasY - cy) ** 2);
 
-    const layers = this._scene.layers.slice(0, 4);
-    const maxRadius = Math.min(cx, cy) * 0.85;
-    const minRadius = maxRadius * 0.25;
-    const ringSpacing = layers.length > 1
-      ? (maxRadius - minRadius) / (layers.length - 1)
-      : 0;
-    const hitMargin = 15;
+    const layout = this._ringLayout(cx, cy);
+    // Scale hit margin down when rings are close together
+    const dynamicMargin = layout.layers.length > 1
+      ? Math.min(15, (layout.maxRadius - layout.minRadius) / (layout.layers.length - 1) / 2)
+      : 15;
 
-    for (let i = 0; i < layers.length; i++) {
-      const radius = layers.length === 1
-        ? (minRadius + maxRadius) / 2
-        : minRadius + i * ringSpacing;
-      if (Math.abs(dist - radius) < hitMargin) {
-        return layers[i];
+    for (let i = 0; i < layout.layers.length; i++) {
+      const radius = this._ringRadius(layout, i);
+      if (Math.abs(dist - radius) < dynamicMargin) {
+        return layout.layers[i];
       }
     }
     return null;

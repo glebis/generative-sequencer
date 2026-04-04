@@ -2,5 +2,30 @@ node_modules/
 dist/
 dist-server/
 .env
+.env.local
+.env.*.local
 *.png
-.claude/worktrees/
+.DS_Store
+
+# SSL certificates (generated at runtime)
+.certs/
+
+# Claude Code / dev tool artifacts
+.claude/
+.beads/
+.enzyme/
+.enzyme-embeddings/
+.superpowers/
+
+# Local databases
+relay.db*
+
+# Temporary files
+effects-check
+*.log
+*.swp
+*.swo
+*~
+
+# AI-generated module stubs
+modules/generators/gen-*.js

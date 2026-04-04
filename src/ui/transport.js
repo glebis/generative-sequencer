@@ -12,33 +12,43 @@ export class Transport {
 
   _render() {
     this._container.innerHTML = `
-      <button class="transport-btn" data-action="play">Play</button>
-      <button class="transport-btn" data-action="stop">Stop</button>
-      <button class="transport-btn" data-action="record" style="font-size:11px" title="Record audio">Rec</button>
-      <label style="color:#888;font-size:12px">BPM</label>
-      <input class="bpm-input" type="number" value="120" min="20" max="300">
-      <label style="color:var(--text-muted);font-size:11px">Vol</label>
-      <input class="bpm-input" style="width:50px" type="range" min="0" max="100" value="80" data-action="master-volume">
-      <label style="color:var(--text-muted,#888);font-size:11px">Key</label>
-      <select class="bpm-input" style="width:auto" data-action="scale-root">
-        ${['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].map(n =>
-          `<option value="${n}">${n}</option>`
-        ).join('')}
-      </select>
-      <select class="bpm-input" style="width:auto" data-action="scale-type">
-        ${['minor','major','dorian','pentatonic','minor-pentatonic','mixolydian','whole-tone','harmonic-minor','phrygian','chromatic'].map(s =>
-          `<option value="${s}">${s}</option>`
-        ).join('')}
-      </select>
-      <input class="bpm-input" style="width:120px" type="text" placeholder="Chords: Am F C G" data-action="chord-input">
-      <div class="scene-tabs"></div>
-      <button class="transport-btn" data-action="master-fx" style="font-size:11px" title="Master effects">FX</button>
-      <button class="transport-btn" data-action="sample-panel" style="font-size:11px" title="Sample library">Samples</button>
-      <button class="transport-btn" data-action="chaos" style="font-size:11px;color:var(--danger)" title="Extinction event!">Chaos</button>
-      <button class="transport-btn" data-action="atonal" style="font-size:11px" title="Toggle atonal mode (chromatic scale)">Atonal</button>
-      <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
-      <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
-      <button class="transport-btn" data-action="add-scene" style="font-size:11px">+</button>
+      <div class="transport-group transport-group--playback">
+        <button class="transport-btn" data-action="play">Play</button>
+        <button class="transport-btn" data-action="stop">Stop</button>
+        <button class="transport-btn" data-action="record" style="font-size:11px" title="Record audio">Rec</button>
+        <label style="color:#888;font-size:12px">BPM</label>
+        <input class="bpm-input" type="number" value="120" min="20" max="300">
+        <label style="color:var(--text-muted);font-size:11px">Vol</label>
+        <input class="bpm-input" style="width:50px" type="range" min="0" max="100" value="80" data-action="master-volume">
+      </div>
+      <div class="transport-group transport-group--musical">
+        <label style="color:var(--text-muted,#888);font-size:11px">Key</label>
+        <select class="bpm-input" style="width:auto" data-action="scale-root">
+          ${['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].map(n =>
+            `<option value="${n}">${n}</option>`
+          ).join('')}
+        </select>
+        <select class="bpm-input" style="width:auto" data-action="scale-type">
+          ${['minor','major','dorian','pentatonic','minor-pentatonic','mixolydian','whole-tone','harmonic-minor','phrygian','chromatic'].map(s =>
+            `<option value="${s}">${s}</option>`
+          ).join('')}
+        </select>
+        <button class="transport-btn" data-action="atonal" style="font-size:11px" title="Toggle atonal mode (chromatic scale)">Atonal</button>
+        <input class="bpm-input" style="width:120px" type="text" placeholder="Chords: Am F C G" data-action="chord-input">
+      </div>
+      <div class="transport-group transport-group--scenes">
+        <div class="scene-tabs"></div>
+        <button class="transport-btn" data-action="dup-scene" style="font-size:11px" title="Duplicate current scene">Dup</button>
+        <button class="transport-btn" data-action="add-scene" style="font-size:11px">+</button>
+      </div>
+      <div class="transport-group transport-group--panels">
+        <button class="transport-btn" data-action="master-fx" style="font-size:11px" title="Master effects">FX</button>
+        <button class="transport-btn" data-action="sample-panel" style="font-size:11px" title="Sample library">Samples</button>
+        <button class="transport-btn" data-action="presets" style="font-size:11px" title="Browse presets (Cmd+P)">Presets</button>
+      </div>
+      <div class="transport-group transport-group--danger">
+        <button class="transport-btn" data-action="chaos" style="font-size:11px;color:var(--danger)" title="Extinction event!">Chaos</button>
+      </div>
     `;
     this._updateSceneTabs();
   }
